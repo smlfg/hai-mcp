@@ -47,6 +47,11 @@ RECONTRACT_SYSTEM_FIELDS = frozenset(
     }
 )
 VALID_RECONTRACT_MODES = frozenset({"normal", "blocker", "break_glass"})
+# Governance thresholds (see hai_mcp.governance and docs/GOVERNANCE_MODEL.md).
+# A lease is a time-bounded promise; longer requests are clamped, not refused.
+MAX_LEASE_MINUTES = 24 * 60
+# Writer capacity is a contract decision: the default is one writer per mission.
+DEFAULT_MAX_PARALLEL_SESSIONS = 1
 
 
 def _utc_now() -> str:
@@ -336,7 +341,9 @@ class MissionEngine:
             if ap.startswith("/") or ap.startswith("~") or ap.startswith("\\") or ".." in ap or "\x00" in ap:
                 issues.append(f"allowed_paths entry must be a safe relative prefix: {ap}")
         capabilities = [str(c).strip() for c in constraints.get("capabilities", ["read", "write", "test"]) if str(c).strip()]
-        max_parallel, mp_err = strict_constraint_max_parallel(constraints.get("max_parallel_sessions", 1))
+        max_parallel, mp_err = strict_constraint_max_parallel(
+            constraints.get("max_parallel_sessions", DEFAULT_MAX_PARALLEL_SESSIONS)
+        )
         if mp_err:
             issues.append(mp_err["message"])
         elif max_parallel is not None and max_parallel < 1:
@@ -392,7 +399,9 @@ class MissionEngine:
                 "project_path": stored_project_path,
                 "allowed_paths": allowed_paths,
                 "capabilities": capabilities,
-                "max_parallel_sessions": max_parallel if max_parallel is not None else 1,
+                "max_parallel_sessions": (
+                    max_parallel if max_parallel is not None else DEFAULT_MAX_PARALLEL_SESSIONS
+                ),
                 "time_limit_hours": time_limit,
             },
         }
@@ -833,7 +842,11 @@ class MissionEngine:
                     "clause": "authorize_session.criterion_ids",
                 }
 
-            max_parallel = int(contract.get("constraints", {}).get("max_parallel_sessions", 1))
+            max_parallel = int(
+                contract.get("constraints", {}).get(
+                    "max_parallel_sessions", DEFAULT_MAX_PARALLEL_SESSIONS
+                )
+            )
             active_sessions = [s for s in self.list_sessions(mission_id) if s.get("status") == "active"]
             now_valid = []
             for s in active_sessions:
@@ -849,7 +862,7 @@ class MissionEngine:
                     "clause": "constraints.max_parallel_sessions",
                 }
 
-            duration = max(1, min(duration_raw, 24 * 60))
+            duration = max(1, min(duration_raw, MAX_LEASE_MINUTES))
             granted_caps = [str(c).strip() for c in (capabilities or []) if str(c).strip()]
             allowed_caps = set(contract.get("constraints", {}).get("capabilities", []))
             if granted_caps and not set(granted_caps).issubset(allowed_caps):

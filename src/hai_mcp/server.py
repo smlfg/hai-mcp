@@ -53,10 +53,12 @@ def hai_health(
     """Check HAI-MCP server health and optional project path usability without model calls.
 
     Use this when you need version, the running build (commit, branch, uncommitted changes,
-    distance to origin/main), hai_home writability, owner-gate mode, or configuration
-    warnings; use hai_status instead to inspect ACTIVE lanes, focus, inbox count, and
-    next-step flags. Pass any build.warnings on to the owner verbatim. Read-only. Returns
-    JSON with ok and health fields.
+    distance to origin/main), hai_home writability, owner-gate mode, the governance model, or
+    configuration warnings; use hai_status instead to inspect ACTIVE lanes, focus, inbox count,
+    and next-step flags. Pass any build.warnings on to the owner verbatim. The governance
+    block lists the thresholds in force, the cost of the gates, and the fact that HAI-MCP does
+    not constrain an agent that never calls it. Read-only. Returns JSON with ok and health
+    fields.
     """
     return _json(get_control_plane().health(project_path))
 
