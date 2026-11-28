@@ -104,8 +104,15 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
   bearer-token binding (loopback only by default).
 - **Checkpoint & recover** — `hai_checkpoint` snapshots context; `hai_recover`
   returns the smallest recovery next action.
-- **203 tests green** — the engine is covered; the slice remains open
-  for the learning-budget and owner-instrument follow-ups.
+- **Green test suite** — the engine is covered; the slice remains open
+  for the learning-budget and owner-instrument follow-ups. The suite pins
+  implementation behaviour; it does **not** show that people work more
+  productively or keep more control with HAI.
+- **Governance model published, not hidden** — `hai_health` returns the
+  thresholds in force, what the gates cost, and the plain fact that HAI-MCP
+  does not constrain an agent that never calls it. Rationale, enforcement
+  boundary and evidence status:
+  [`docs/GOVERNANCE_MODEL.md`](docs/GOVERNANCE_MODEL.md).
 
 ---
 
@@ -305,6 +312,7 @@ All writes are resolved and confined to these roots.
 hai-mcp/
 ├── docs/
 │   ├── TOOL_CONTRACT.md      # normative tool contract (gates, errors, schemas)
+│   ├── GOVERNANCE_MODEL.md   # thresholds, enforcement boundary, evidence status
 │   ├── OWNER_GATE.md         # nonce + ack_legacy owner-gate spec
 │   ├── BUILD_HANDOFF.md
 │   ├── client-snippets/      # ready-to-paste mcp.json snippets
@@ -313,7 +321,7 @@ hai-mcp/
 │   └── visuals/              # mission-lifecycle banner assets
 ├── scripts/                  # stdio smoke + impact-eval runner
 ├── src/hai_mcp/              # the server
-└── tests/                    # 203 tests
+└── tests/                    # unit + contract suite
 ```
 
 ---
@@ -333,6 +341,14 @@ HAI-MCP is intentionally narrow. **It does not:**
   writes JSON; visualisation is the client's job.
 - **Multi-mission concurrency.** Exactly **one** active mission globally.
   Open a new one only after the previous is closed (completed or abandoned).
+  This threshold is a design heuristic, not a measured optimum — rationale and the
+  cost of the governance loop:
+  [`docs/GOVERNANCE_MODEL.md`](docs/GOVERNANCE_MODEL.md).
+- **Advisory, not a sandbox.** HAI-MCP governs the work that is *reported* to it. An
+  agent that never calls the server — or that runs its own shell — is not bounded by
+  it. Real enforcement comes from a client-side tool policy, an OS/container sandbox
+  around the agent, and repository-side gates:
+  [`docs/GOVERNANCE_MODEL.md`](docs/GOVERNANCE_MODEL.md).
 - **Cross-device writes.** Each device sees only its own mounts. The mount
   table is per-device; the contract is global.
 - **Forward compatibility for major MCP bumps.** The server pins
@@ -357,8 +373,14 @@ uv run pytest                       # full suite
 uv run python scripts/stdio_smoke.py  # stdio round-trip smoke
 ```
 
-The repo carries **203 green tests** as of the Touch ID owner-channel slice. CI status
-lives on the GitHub Actions page of the repository.
+The repo carries a green unit + contract suite. The exact count moves with every
+slice, so CI is the source of truth; CI status lives on the GitHub Actions page of the
+repository.
+
+What the suite proves — and what it does not — is spelled out in
+[`docs/GOVERNANCE_MODEL.md`](docs/GOVERNANCE_MODEL.md): green tests are evidence about the
+implementation, not about the human. Whether HAI makes people more productive, and whether
+they keep more control, is still an open question.
 
 ---
 
