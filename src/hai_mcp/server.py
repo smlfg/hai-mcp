@@ -71,10 +71,13 @@ def hai_status(
         str | None, Field(description="Optional project directory whose next-step flags should be reported.")
     ] = None,
 ) -> str:
-    """Return ACTIVE lanes, focus, inbox count, and optional project next-step flags.
+    """Return ACTIVE lanes, focus, inbox count, owner challenges, capacity window, and optional project next-step flags.
 
     Use this when you need current control-plane state; use hai_health instead to diagnose
-    the server or project path itself. Read-only. Returns JSON with ok and the status fields.
+    the server or project path itself. The capacity block shows the session window of the
+    active mission's project (sessions_granted, remaining_capacity, exhausted) and
+    owner_challenges lists the open owner challenges, so a waiting session is visible
+    instead of silent. Read-only. Returns JSON with ok and the status fields.
     """
     return _json(get_control_plane().status(project_path))
 
@@ -361,12 +364,35 @@ def hai_authorize_session(
         Field(description="Optional device id; required when the contract has a project_id."),
     ] = None,
     harness_id: Annotated[str | None, Field(description="Optional harness identifier.")] = None,
+    owner_code: Annotated[
+        str | None,
+        Field(
+            description=(
+                "One-time owner code for a capacity release; omit on the first call. "
+                "Only used when the session capacity of the project is exhausted."
+            )
+        ),
+    ] = None,
+    capacity_sessions: Annotated[
+        StrictInt,
+        Field(
+            description=(
+                "Session slots the owner should release for this project and day when the "
+                "capacity is exhausted. Ask for the whole crew (4 for four panes) so the "
+                "owner approves once instead of once per pane. Defaults to "
+                "HAI_CAPACITY_GRANT_SESSIONS."
+            )
+        ),
+    ] = None,
 ) -> str:
     """Grant a time-bounded session lease tied to the mission id and exact contract version.
 
     Use this when an agent needs permission to work under a contract; use hai_get_contract
     instead to read that contract. The mission must be active and the contract version must
-    match. Returns JSON with ok, session_id, and lease fields, or error.
+    match. If the session capacity of the project is exhausted, the call raises an owner
+    challenge (status pending_owner_code or owner_approved) instead of failing silently: ask
+    the owner for the code and call again with owner_code, or call again unchanged after the
+    owner approved with Touch ID. Returns JSON with ok, session_id, and lease fields, or error.
     """
     return _json(
         get_control_plane().authorize_session(
@@ -381,6 +407,8 @@ def hai_authorize_session(
             criterion_ids=criterion_ids,
             device_id=device_id,
             harness_id=harness_id,
+            owner_code=owner_code,
+            capacity_sessions=capacity_sessions,
         )
     )
 
