@@ -299,6 +299,56 @@ class MissionEngine:
                 revoked.append(session["session_id"])
         return revoked
 
+    def list_active_session_ids(self, mission_id: str | None) -> list[str]:
+        """Ids of the active leases of a mission (empty when there is no active mission)."""
+        if not mission_id or self._reject_mission_id(mission_id):
+            return []
+        return [
+            str(session["session_id"])
+            for session in self.list_sessions(mission_id)
+            if session.get("status") == "active" and session.get("session_id")
+        ]
+
+    def release_session(self, session_id: str, reason: str) -> dict[str, Any]:
+        """End exactly one session lease — the lease whose id the caller holds.
+
+        A session may release its own lease. Foreign leases are never touched here:
+        ending other sessions' leases is owner-gated (see ControlPlane.stop_day).
+        """
+        err = self._reject_session_id(session_id)
+        if err:
+            return err
+
+        session = self.get_session(session_id)
+        if not session:
+            return {"ok": False, "error": "invalid_args", "message": f"session not found: {session_id}"}
+
+        ok, code, message = self._session_valid(session)
+        if not ok:
+            return {"ok": False, "error": code, "message": message, "required_action": "pause"}
+
+        with mission_state_lock(self.cfg.hai_home):
+            session["status"] = "revoked"
+            session["revoked_at"] = _utc_now()
+            session["revoke_reason"] = reason
+            self.save_session(session)
+
+        self.append_audit(
+            "session_released",
+            {
+                "mission_id": session["mission_id"],
+                "session_id": session_id,
+                "reason": reason,
+            },
+        )
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "mission_id": session["mission_id"],
+            "status": "revoked",
+            "message": "session lease released; foreign leases untouched",
+        }
+
     def _validate_open_payload(
         self,
         objective: str,

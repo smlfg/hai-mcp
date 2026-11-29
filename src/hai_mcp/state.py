@@ -713,8 +713,20 @@ class ControlPlane:
         clearer: str,
         agency_gained: str,
         manual_practice: list[str] | None = None,
+        session_id: str | None = None,
+        owner_code: Any = None,
+        owner_ack: Any = False,
+        reason: str = "",
     ) -> dict[str, Any]:
         """Hard terminal for the workday: record the three answers, invalidate active leases.
+
+        Lease scope (issue #25 — a session may only release its own leases):
+
+        - ``session_id`` given → exactly that session's lease ends. A session may release
+          its own lease; foreign leases stay active and no owner gate is needed.
+        - ``session_id`` omitted → every active lease of the active mission ends. That ends
+          foreign leases, so it is owner-gated (one-time code / Touch ID; legacy mode:
+          ``owner_ack=true`` + reason).
 
         Does NOT complete or abandon a mission (that needs proof/owner gate); the mission is
         left paused (leases revoked) and there is deliberately no next-day plan.
@@ -730,14 +742,11 @@ class ControlPlane:
             return {"ok": False, "error": "invalid_args", "message": "manual_practice must be a list of strings"}
         practice = [str(x).strip() for x in (manual_practice or []) if str(x).strip()]
 
-        paused_mission = None
-        revoked: list[str] = []
-        with mission_state_lock(self.cfg.hai_home):
-            active = self.mission.load_active_pointer()
-            if active.get("mission_id") and active.get("status") == "active":
-                paused_mission = active["mission_id"]
-                revoked = self.mission.revoke_all_sessions(paused_mission, reason="day_stopped")
+        own_session = str(session_id or "").strip()
+        owner_reason = str(reason or "").strip()
 
+        # The store is checked before any lease is touched: a stop record that escapes
+        # HAI_HOME must not leave half-applied state behind.
         stop_id = _new_id("A")
         self.stop_dir.mkdir(parents=True, exist_ok=True)
         path = self.stop_dir / f"{stop_id}.json"
@@ -746,6 +755,49 @@ class ControlPlane:
             assert_under(path, self.cfg.hai_home)
         except PathError as exc:
             return {"ok": False, "error": exc.code, "message": exc.message}
+
+        paused_mission = None
+        revoked: list[str] = []
+        gate_info: dict[str, Any] | None = None
+
+        if own_session:
+            # A session releases only its own lease; foreign leases stay untouched.
+            released = self.mission.release_session(own_session, reason="day_stopped")
+            if not released.get("ok"):
+                return released
+            revoked = [own_session]
+            with mission_state_lock(self.cfg.hai_home):
+                active = self.mission.load_active_pointer()
+                if active.get("mission_id") and active.get("status") == "active":
+                    paused_mission = active["mission_id"]
+        else:
+            # Ending every lease ends foreign leases too → the owner decides.
+            with mission_state_lock(self.cfg.hai_home):
+                active = self.mission.load_active_pointer()
+                if active.get("mission_id") and active.get("status") == "active":
+                    paused_mission = active["mission_id"]
+                foreign = self.mission.list_active_session_ids(paused_mission)
+            if foreign:
+                gate, gate_info = self._owner_gate_stop_day(
+                    day=day,
+                    loop_closed=loop_closed,
+                    clearer=clearer,
+                    agency_gained=agency_gained,
+                    practice=practice,
+                    mission_id=paused_mission,
+                    sessions=foreign,
+                    owner_code=owner_code,
+                    owner_ack=owner_ack,
+                    reason=owner_reason,
+                )
+                if gate is not None:
+                    return gate
+            with mission_state_lock(self.cfg.hai_home):
+                active = self.mission.load_active_pointer()
+                if active.get("mission_id") and active.get("status") == "active":
+                    paused_mission = active["mission_id"]
+                    revoked = self.mission.revoke_all_sessions(paused_mission, reason="day_stopped")
+
         record = {
             "stop_id": stop_id,
             "day": day,
@@ -753,6 +805,7 @@ class ControlPlane:
             "clearer": str(clearer or "").strip(),
             "agency_gained": str(agency_gained or "").strip(),
             "manual_practice": practice,
+            "lease_scope": "own_session" if own_session else "all_sessions",
             "paused_mission": paused_mission,
             "revoked_sessions": revoked,
             "next_mission": None,
@@ -766,11 +819,79 @@ class ControlPlane:
             "stop_id": stop_id,
             "path": str(path),
             "manual_practice": practice,
+            "lease_scope": "own_session" if own_session else "all_sessions",
             "paused_mission": paused_mission,
             "revoked_sessions": revoked,
             "next_mission": None,
+            "owner_gate": gate_info,
             "message": "day sealed; leases invalidated; no next-day plan; parked items stay parked",
         }
+
+    def _owner_gate_stop_day(
+        self,
+        *,
+        day: str,
+        loop_closed: bool,
+        clearer: str,
+        agency_gained: str,
+        practice: list[str],
+        mission_id: str | None,
+        sessions: list[str],
+        owner_code: Any,
+        owner_ack: Any,
+        reason: str,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Owner gate for ending leases that are not the caller's own.
+
+        Returns the fail-closed tool result while the owner has not approved, and
+        (None, gate_info) once the change is approved. Ending foreign leases is the
+        owner's decision — a session may only release the lease it holds itself.
+        """
+        target = sorted(sessions)
+        subject = {
+            "day": day,
+            "loop_closed": bool(loop_closed),
+            "clearer": str(clearer or "").strip(),
+            "agency_gained": str(agency_gained or "").strip(),
+            "manual_practice": list(practice),
+            "mission_id": mission_id,
+            "scope": "all_sessions",
+        }
+        summary = f"Stop day {day}: end {len(target)} active session lease(s) of mission {mission_id}"
+        preview = {
+            "day": day,
+            "mission_id": mission_id,
+            "sessions": target,
+            "reason": reason,
+        }
+
+        if self.cfg.owner_gate == "ack_legacy":
+            if owner_ack is not True or not reason:
+                return {
+                    "ok": False,
+                    "error": "owner_gate_required",
+                    "gate": "ack_legacy",
+                    "status": "pending_owner_confirmation",
+                    "owner_ack_required": True,
+                    "sessions": target,
+                    "message": (
+                        "ending foreign session leases requires owner_ack=true (literal boolean) "
+                        "and a reason"
+                    ),
+                }, None
+            return None, {"gate": "ack_legacy"}
+
+        passed, gate_result = self.mission.owner_gate.require(
+            action="stop_day",
+            subject=subject,
+            summary=summary,
+            preview=preview,
+            owner_code=owner_code,
+        )
+        if not passed:
+            gate_result["sessions"] = target
+            return gate_result, None
+        return None, gate_result
 
     def recover(self, checkpoint_id: str | None = None) -> dict[str, Any]:
         cps = sorted(

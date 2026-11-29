@@ -819,13 +819,46 @@ def hai_stop(
         list[str] | None,
         Field(description="Optional list of things the owner did by hand today."),
     ] = None,
+    session_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Your own session lease to release. Foreign leases stay active. "
+                "Omit only when the owner ends every lease."
+            )
+        ),
+    ] = None,
+    owner_code: Annotated[
+        str | None,
+        Field(
+            description=(
+                "One-time owner code for ending leases that are not your own; "
+                "omit on the first call."
+            )
+        ),
+    ] = None,
+    owner_ack: Annotated[
+        StrictBool,
+        Field(
+            description=(
+                "Legacy gate only: literal true asserts owner approval for ending foreign leases."
+            )
+        ),
+    ] = False,
+    reason: Annotated[
+        str,
+        Field(description="Reason for ending foreign leases; required in legacy mode."),
+    ] = "",
 ) -> str:
-    """Hard day terminal: record the three answers, invalidate active leases, and plan no next day.
+    """Hard day terminal: record the three answers, invalidate leases, and plan no next day.
 
     Use this when ending the workday; use hai_close_mission or hai_proof instead to finish a
-    mission, because stop does not close missions. Destructive because it invalidates leases;
+    mission, because stop does not close missions. Pass session_id to release only your own
+    lease — foreign leases stay active. Without session_id every active lease ends, which
+    touches foreign leases and therefore needs the owner gate (one-time code, or
+    owner_ack=true plus reason in legacy mode). Destructive because it invalidates leases;
     manual_practice records what the owner did by hand. Returns JSON with ok, status, stop_id,
-    and revoked_sessions.
+    lease_scope, and revoked_sessions.
     """
     return _json(
         get_control_plane().stop_day(
@@ -834,6 +867,10 @@ def hai_stop(
             clearer=clearer,
             agency_gained=agency_gained,
             manual_practice=manual_practice,
+            session_id=session_id,
+            owner_code=owner_code,
+            owner_ack=owner_ack,
+            reason=reason,
         )
     )
 

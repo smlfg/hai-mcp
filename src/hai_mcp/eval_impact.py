@@ -181,7 +181,11 @@ def cell_stop_no_auto_next_mission(plane: ControlPlane, project: Path) -> dict[s
     opened = _open_mission(plane, project)
     _authorize(plane, opened)
     before = plane.mission.load_active_pointer()
-    stop = plane.stop_day(day="2026-07-22", loop_closed=True, clearer="yes", agency_gained="high")
+    args = dict(day="2026-07-22", loop_closed=True, clearer="yes", agency_gained="high")
+    stop = plane.stop_day(**args)
+    if stop.get("status") == "pending_owner_code":
+        # Ending every lease touches foreign leases: that is the owner's decision.
+        stop = plane.stop_day(**args, owner_code=_owner_relays_code(plane, stop))
     after = plane.mission.load_active_pointer()
     ok = (
         stop.get("ok") is True

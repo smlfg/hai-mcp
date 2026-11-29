@@ -250,6 +250,57 @@ def test_abandon_requires_code(plane: ControlPlane, project: Path) -> None:
     assert done["owner_gate"]["challenge_id"] == pending["challenge_id"]
 
 
+# --- stop: a session releases its own lease, the owner ends foreign ones --------
+
+
+def _session(plane: ControlPlane, opened: dict[str, Any]) -> dict[str, Any]:
+    return plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="pane-a",
+        role="builder",
+        contribution="work",
+        expected_result="done",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+    )
+
+
+def test_session_releases_its_own_lease_without_the_owner(plane: ControlPlane, project: Path) -> None:
+    """Issue #25: a session ends its own lease; no owner code needed."""
+    opened = _open(plane, project)
+    auth = _session(plane, opened)
+
+    r = plane.stop_day(
+        day="2026-07-22",
+        loop_closed=True,
+        clearer="yes",
+        agency_gained="high",
+        session_id=auth["session_id"],
+    )
+    assert r["ok"] is True
+    assert r["lease_scope"] == "own_session"
+    assert r["revoked_sessions"] == [auth["session_id"]]
+
+
+def test_stop_that_ends_foreign_leases_requires_code(plane: ControlPlane, project: Path) -> None:
+    """Issue #25: without a session id every lease ends — that is the owner's decision."""
+    opened = _open(plane, project)
+    auth = _session(plane, opened)
+    args = dict(day="2026-07-22", loop_closed=True, clearer="yes", agency_gained="high")
+
+    pending = plane.stop_day(**args)
+    assert pending["ok"] is False and pending["status"] == "pending_owner_code"
+    assert pending["action"] == "stop_day"
+    # fail closed: the lease is untouched while the owner has not decided
+    assert plane.mission.get_session(auth["session_id"])["status"] == "active"
+
+    done = plane.stop_day(**args, owner_code=_owner_relays(plane, pending))
+    assert done["ok"] is True
+    assert auth["session_id"] in done["revoked_sessions"]
+    assert done["owner_gate"]["challenge_id"] == pending["challenge_id"]
+
+
 # --- channels, health, audit ----------------------------------------------------
 
 

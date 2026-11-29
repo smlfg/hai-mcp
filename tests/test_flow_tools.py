@@ -227,7 +227,14 @@ def test_stop_seals_day_and_revokes_leases_without_closing_mission(plane: Contro
         duration_minutes=30,
         criterion_ids=["dc-1"],
     )
-    r = plane.stop_day(day="2026-07-22", loop_closed=True, clearer="yes", agency_gained="high")
+    r = plane.stop_day(
+        day="2026-07-22",
+        loop_closed=True,
+        clearer="yes",
+        agency_gained="high",
+        owner_ack=True,
+        reason="owner ends the day for every pane",
+    )
     assert r["ok"] is True
     assert r["status"] == "day_stopped"
     assert r["next_mission"] is None
@@ -237,6 +244,103 @@ def test_stop_seals_day_and_revokes_leases_without_closing_mission(plane: Contro
     # the revoked lease can no longer act
     got = plane.get_contract(auth["session_id"])
     assert got["ok"] is False
+
+
+def _open_parallel_mission(plane: ControlPlane, project: Path) -> dict:
+    return plane.open_mission(
+        objective="Two panes write in parallel",
+        artifact="tests/out.py",
+        done_criteria=_criteria(),
+        non_goals=[],
+        constraints={
+            "project_path": str(project),
+            "allowed_paths": ["tests/"],
+            "max_parallel_sessions": 2,
+        },
+        owner="samuel",
+    )
+
+
+def _authorize_pane(plane: ControlPlane, opened: dict, identity: str, criterion: str) -> dict:
+    return plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity=identity,
+        role="builder",
+        contribution="work",
+        expected_result="done",
+        duration_minutes=30,
+        criterion_ids=[criterion],
+    )
+
+
+def test_stop_releases_only_the_calling_session_lease(plane: ControlPlane, project: Path) -> None:
+    """Issue #25: a session may release its own lease; a foreign lease stays active."""
+    opened = _open_parallel_mission(plane, project)
+    pane_a = _authorize_pane(plane, opened, "pane-a", "dc-1")
+    pane_b = _authorize_pane(plane, opened, "pane-b", "dc-2")
+
+    r = plane.stop_day(
+        day="2026-07-22",
+        loop_closed=True,
+        clearer="yes",
+        agency_gained="high",
+        session_id=pane_a["session_id"],
+    )
+
+    assert r["ok"] is True
+    assert r["lease_scope"] == "own_session"
+    assert r["revoked_sessions"] == [pane_a["session_id"]]
+    # pane A's lease is gone
+    assert plane.get_contract(pane_a["session_id"])["ok"] is False
+    # pane B keeps its lease: it is still active and still usable
+    assert plane.mission.get_session(pane_b["session_id"])["status"] == "active"
+    assert plane.get_contract(pane_b["session_id"])["ok"] is True
+
+
+def test_stop_without_session_id_needs_the_owner_to_end_foreign_leases(
+    plane: ControlPlane, project: Path
+) -> None:
+    """Issue #25: ending leases that are not the caller's own is owner-gated."""
+    opened = _open_parallel_mission(plane, project)
+    pane_a = _authorize_pane(plane, opened, "pane-a", "dc-1")
+    pane_b = _authorize_pane(plane, opened, "pane-b", "dc-2")
+
+    denied = plane.stop_day(day="2026-07-22", loop_closed=True, clearer="yes", agency_gained="high")
+    assert denied["ok"] is False
+    assert denied["error"] == "owner_gate_required"
+    # fail closed: not one lease was touched
+    assert plane.mission.get_session(pane_a["session_id"])["status"] == "active"
+    assert plane.mission.get_session(pane_b["session_id"])["status"] == "active"
+
+    approved = plane.stop_day(
+        day="2026-07-22",
+        loop_closed=True,
+        clearer="yes",
+        agency_gained="high",
+        owner_ack=True,
+        reason="owner ends the day for every pane",
+    )
+    assert approved["ok"] is True
+    assert approved["lease_scope"] == "all_sessions"
+    assert set(approved["revoked_sessions"]) == {pane_a["session_id"], pane_b["session_id"]}
+
+
+def test_stop_rejects_an_unknown_session_lease(plane: ControlPlane, project: Path) -> None:
+    """A syntactically valid but unknown lease must not end anything."""
+    opened = _open_parallel_mission(plane, project)
+    pane_a = _authorize_pane(plane, opened, "pane-a", "dc-1")
+
+    r = plane.stop_day(
+        day="2026-07-22",
+        loop_closed=True,
+        clearer="yes",
+        agency_gained="high",
+        session_id="S-20260722T120000-abcdef12",
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert plane.mission.get_session(pane_a["session_id"])["status"] == "active"
 
 
 def test_stop_requires_day(plane: ControlPlane) -> None:
