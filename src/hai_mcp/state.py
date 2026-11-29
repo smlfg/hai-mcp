@@ -126,6 +126,8 @@ class ControlPlane:
             "hai_home": str(self.cfg.hai_home),
             "owner_gate": self.cfg.owner_gate,
             "pending_owner_challenges": self.mission.owner_gate.pending_count(),
+            "owner_challenges": self.mission.owner_gate.challenge_overview(),
+            "capacity": self.mission.capacity_overview(),
         }
         if project_path:
             try:
@@ -497,6 +499,8 @@ class ControlPlane:
         criterion_ids: list[str] | None = None,
         device_id: str | None = None,
         harness_id: str | None = None,
+        owner_code: Any = None,
+        capacity_sessions: Any = None,
     ) -> dict[str, Any]:
         return self.mission.authorize_session(
             mission_id=mission_id,
@@ -510,6 +514,8 @@ class ControlPlane:
             criterion_ids=criterion_ids,
             device_id=device_id,
             harness_id=harness_id,
+            owner_code=owner_code,
+            capacity_sessions=capacity_sessions,
         )
 
     def bind_project(

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hai_mcp import capacity
 from hai_mcp.boundary import strict_constraint_max_parallel, strict_int, strict_optional_time_limit_hours
 from hai_mcp.config import Config, ensure_hai_home
 from hai_mcp.ids import (
@@ -95,6 +96,18 @@ def _normalize_criteria(raw: list[Any] | None) -> tuple[list[dict[str, Any]], li
     return out, issues
 
 
+class _CapacityExhausted(Exception):
+    """The session capacity of the project is exhausted.
+
+    Raised inside the mission lock so the wrapper can raise an owner
+    challenge outside of it. Carries what the owner needs to decide.
+    """
+
+    def __init__(self, info: dict[str, Any]) -> None:
+        super().__init__("session capacity exhausted")
+        self.info = info
+
+
 @dataclass
 class MissionEngine:
     cfg: Config
@@ -105,6 +118,7 @@ class MissionEngine:
         self.audit_dir.mkdir(parents=True, exist_ok=True)
         self.parking_dir.mkdir(parents=True, exist_ok=True)
         self.owner_gate = OwnerGate(self.cfg, audit=self.append_audit)
+        self.capacity = capacity.CapacityStore(self.cfg.hai_home)
 
     @property
     def missions_dir(self) -> Path:
@@ -763,7 +777,15 @@ class MissionEngine:
         criterion_ids: list[str] | None,
         device_id: str | None = None,
         harness_id: str | None = None,
+        owner_code: Any = None,
+        capacity_sessions: Any = None,
     ) -> dict[str, Any]:
+        """Authorize a session lease.
+
+        When the session capacity of the project is exhausted the request does
+        not fail silently: it raises an owner challenge, so the owner can
+        release more session slots for the project and day with one approval.
+        """
         err = self._reject_mission_id(mission_id)
         if err:
             return err
@@ -801,6 +823,78 @@ class MissionEngine:
             return dur_err
         assert duration_raw is not None
 
+        requested, grant_err = strict_int(
+            capacity_sessions if capacity_sessions is not None else self.cfg.capacity_grant_sessions,
+            "capacity_sessions",
+            min_value=1,
+            max_value=capacity.MAX_GRANT_SESSIONS,
+        )
+        if grant_err:
+            return grant_err
+        assert requested is not None
+
+        try:
+            return self._authorize_session_locked(
+                mission_id=mission_id,
+                version=version,
+                agent_identity=agent_identity,
+                role=role,
+                contribution=contribution,
+                expected_result=expected_result,
+                duration_minutes=duration_raw,
+                capabilities=capabilities,
+                criterion_ids=criterion_ids,
+                device_id=device_id,
+                harness_id=harness_id,
+            )
+        except _CapacityExhausted as exc:
+            exhausted = exc.info
+
+        # The owner gate runs outside the mission lock: a Touch ID prompt must
+        # not block every other client of the control plane.
+        released = self._release_capacity(exhausted, requested, owner_code)
+        if not released.get("ok"):
+            return released
+
+        try:
+            return self._authorize_session_locked(
+                mission_id=mission_id,
+                version=version,
+                agent_identity=agent_identity,
+                role=role,
+                contribution=contribution,
+                expected_result=expected_result,
+                duration_minutes=duration_raw,
+                capabilities=capabilities,
+                criterion_ids=criterion_ids,
+                device_id=device_id,
+                harness_id=harness_id,
+            )
+        except _CapacityExhausted as exc:
+            return {
+                "ok": False,
+                "status": "denied",
+                "error": "parallel_session_denied",
+                "message": "session capacity is still exhausted after the owner release; retry",
+                "clause": "constraints.max_parallel_sessions",
+                "capacity": exc.info.get("capacity", {}),
+            }
+
+    def _authorize_session_locked(
+        self,
+        *,
+        mission_id: str,
+        version: int,
+        agent_identity: str,
+        role: str,
+        contribution: str,
+        expected_result: str,
+        duration_minutes: int,
+        capabilities: list[str] | None,
+        criterion_ids: list[str] | None,
+        device_id: str | None,
+        harness_id: str | None,
+    ) -> dict[str, Any]:
         with mission_state_lock(self.cfg.hai_home):
             meta = self.load_mission_meta(mission_id)
             if not meta or meta.get("status") != "active":
@@ -840,16 +934,7 @@ class MissionEngine:
                 ok, _, _ = self._session_valid(s, contract)
                 if ok:
                     now_valid.append(s)
-            if len(now_valid) >= max_parallel:
-                return {
-                    "ok": False,
-                    "status": "denied",
-                    "error": "parallel_session_denied",
-                    "message": f"max_parallel_sessions={max_parallel} already reached",
-                    "clause": "constraints.max_parallel_sessions",
-                }
-
-            duration = max(1, min(duration_raw, 24 * 60))
+            duration = max(1, min(duration_minutes, 24 * 60))
             granted_caps = [str(c).strip() for c in (capabilities or []) if str(c).strip()]
             allowed_caps = set(contract.get("constraints", {}).get("capabilities", []))
             if granted_caps and not set(granted_caps).issubset(allowed_caps):
@@ -896,6 +981,13 @@ class MissionEngine:
                     return {"ok": False, "status": "denied", "error": "invalid_args", "message": msg}
                 lease_harness_id = str(harness_id)
 
+            # Capacity: the contract baseline plus the slots the owner released
+            # for this project and day. An exhausted capacity must not fail
+            # silently -- the owner has to see it and decide.
+            capacity_state = self._capacity_state(contract, max_parallel, len(now_valid))
+            if len(now_valid) >= capacity_state["effective_max_parallel_sessions"]:
+                raise _CapacityExhausted(self._capacity_exhausted_info(contract, capacity_state))
+
             session_id = _new_id("S")
             granted_at = _utc_now()
             expires_at = time.strftime(
@@ -932,7 +1024,176 @@ class MissionEngine:
                 "session_id": session_id,
                 "session_lease": lease,
                 "audit_event_id": audit["event_id"],
+                "capacity": self._capacity_state(contract, max_parallel, len(now_valid) + 1),
             }
+
+    def _capacity_project_key(self, contract: dict[str, Any]) -> str:
+        """The project a capacity window belongs to.
+
+        The logical project_id wins over the device-local path: the window is
+        a property of the project, not of the machine that runs it.
+        """
+        pid = self._contract_project_id(contract)
+        if pid:
+            return capacity.project_key(project_id=pid)
+        project_path = contract.get("constraints", {}).get("project_path")
+        if project_path:
+            try:
+                resolved = require_project_path(str(project_path))
+                return capacity.project_key(project_path=str(resolved))
+            except PathError:
+                return capacity.project_key(project_path=str(project_path))
+        return capacity.project_key()
+
+    def _capacity_label(self, contract: dict[str, Any]) -> str:
+        """A short name for the project, shown to the owner."""
+        pid = self._contract_project_id(contract)
+        if pid:
+            return pid
+        project_path = contract.get("constraints", {}).get("project_path")
+        if project_path:
+            try:
+                return require_project_path(str(project_path)).name
+            except PathError:
+                return str(project_path)
+        return "unknown project"
+
+    def _capacity_state(
+        self,
+        contract: dict[str, Any],
+        baseline: int,
+        in_use: int,
+    ) -> dict[str, Any]:
+        """The capacity window state of the contract's project."""
+        return self.capacity.describe(
+            self._capacity_project_key(contract),
+            baseline=baseline,
+            in_use=in_use,
+        )
+
+    def _capacity_exhausted_info(
+        self,
+        contract: dict[str, Any],
+        capacity_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """What the owner needs in order to decide about a release."""
+        project_path = contract.get("constraints", {}).get("project_path")
+        return {
+            "capacity": capacity_state,
+            "project_key": capacity_state.get("project_key"),
+            "project_id": self._contract_project_id(contract),
+            "project_path": str(project_path) if project_path else None,
+            "label": self._capacity_label(contract),
+        }
+
+    def _release_capacity(
+        self,
+        exhausted: dict[str, Any],
+        requested: int,
+        owner_code: Any,
+    ) -> dict[str, Any]:
+        """Ask the owner to release session slots for the project and day.
+
+        Runs outside the mission lock. Returns a tool result: the owner gate
+        result while the gate is still open, or the applied release.
+        """
+        capacity_state = exhausted.get("capacity") or {}
+        project_key = str(exhausted.get("project_key") or "")
+        day = str(capacity_state.get("day") or capacity.utc_day())
+        label = str(exhausted.get("label") or project_key)
+
+        if self.cfg.owner_gate != "nonce":
+            # Only the nonce gate can raise a visible challenge. In the legacy
+            # honour-system mode there is no second principal left to ask.
+            return {
+                "ok": False,
+                "status": "denied",
+                "error": "parallel_session_denied",
+                "message": (
+                    "session capacity is exhausted and this control plane runs the legacy "
+                    "owner gate; a capacity window needs HAI_OWNER_GATE=nonce"
+                ),
+                "clause": "constraints.max_parallel_sessions",
+                "capacity": capacity_state,
+            }
+
+        subject = {
+            "action": capacity.CAPACITY_ACTION,
+            "project_key": project_key,
+            "day": day,
+            "sessions": requested,
+        }
+        summary = f"Release {requested} session slot(s) for {label} on {day}"
+        preview: dict[str, Any] = {"project": label, "sessions": requested, "day": day}
+        if exhausted.get("project_id"):
+            preview["project_id"] = exhausted["project_id"]
+        if exhausted.get("project_path"):
+            preview["project_path"] = exhausted["project_path"]
+
+        passed, gate_result = self.owner_gate.require(
+            action=capacity.CAPACITY_ACTION,
+            subject=subject,
+            summary=summary,
+            preview=preview,
+            owner_code=owner_code,
+        )
+        if not passed:
+            result = dict(gate_result)
+            result["action"] = capacity.CAPACITY_ACTION
+            result["capacity"] = capacity_state
+            return result
+
+        window = self.capacity.grant(
+            project_key,
+            requested,
+            day=day,
+            approval=str(gate_result.get("channel") or self.cfg.owner_channel),
+            challenge_id=gate_result.get("challenge_id"),
+            reason=summary,
+        )
+        audit = self.append_audit(
+            "capacity_released",
+            {
+                "project_key": project_key,
+                "day": day,
+                "sessions": requested,
+                "sessions_granted": window["sessions_granted"],
+                "challenge_id": gate_result.get("challenge_id"),
+                "channel": gate_result.get("channel") or self.cfg.owner_channel,
+            },
+        )
+        return {
+            "ok": True,
+            "status": "capacity_released",
+            "sessions_granted": window["sessions_granted"],
+            "challenge_id": gate_result.get("challenge_id"),
+            "audit_event_id": audit["event_id"],
+            "capacity": self.capacity.describe(
+                project_key,
+                baseline=int(capacity_state.get("baseline_max_parallel_sessions", 1)),
+                in_use=int(capacity_state.get("valid_sessions", 0)),
+                day=day,
+            ),
+        }
+
+    def capacity_overview(self) -> dict[str, Any]:
+        """The capacity window of the active mission's project."""
+        active = self.load_active_pointer()
+        mission_id = active.get("mission_id")
+        if not mission_id:
+            return {"window_active": False, "reason": "no_active_mission"}
+        contract = self.current_contract(str(mission_id))
+        if not contract:
+            return {"window_active": False, "reason": "no_contract"}
+        baseline = int(contract.get("constraints", {}).get("max_parallel_sessions", 1))
+        in_use = 0
+        for session in self.list_sessions(str(mission_id)):
+            if session.get("status") != "active":
+                continue
+            ok, _, _ = self._session_valid(session, contract, audit_expiry=False)
+            if ok:
+                in_use += 1
+        return self._capacity_state(contract, baseline, in_use)
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         if self._reject_session_id(session_id):
