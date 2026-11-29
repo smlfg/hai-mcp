@@ -17,6 +17,9 @@ OWNER_CHANNELS = frozenset({"file", "ntfy", "touchid"})
 DEFAULT_OWNER_NTFY_URL = "https://ntfy.sh"
 DEFAULT_OWNER_CODE_TTL_SECONDS = 600
 DEFAULT_OWNER_TOUCHID_TIMEOUT_SECONDS = 60
+# How many session slots one owner release asks for when the client does not say.
+DEFAULT_CAPACITY_GRANT_SESSIONS = 1
+MAX_CAPACITY_GRANT_SESSIONS = 50
 _OWNER_GATE_ALIASES = {"nonce": "nonce", "ack": "ack_legacy", "ack_legacy": "ack_legacy"}
 
 
@@ -36,6 +39,10 @@ class Config:
     owner_touchid_timeout_seconds: int = DEFAULT_OWNER_TOUCHID_TIMEOUT_SECONDS
     owner_touchid_fallback: str | None = None  # only "file", and only when explicitly configured
     owner_touchid_helper: Path | None = None  # None → packaged touchid_prompt.swift
+    # Slots one owner release asks for: how many parallel sessions the owner
+    # frees per approval. Set it to the size of the crew (4 for four panes) so
+    # the owner approves once per project and day instead of once per pane.
+    capacity_grant_sessions: int = DEFAULT_CAPACITY_GRANT_SESSIONS
     warnings: tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod
@@ -109,6 +116,26 @@ class Config:
         helper_raw = os.environ.get("HAI_OWNER_TOUCHID_HELPER", "").strip()
         touch_helper = Path(helper_raw).expanduser().resolve() if helper_raw else None
 
+        grant_raw = os.environ.get("HAI_CAPACITY_GRANT_SESSIONS", "").strip()
+        grant_sessions = DEFAULT_CAPACITY_GRANT_SESSIONS
+        if grant_raw:
+            try:
+                grant_sessions = int(grant_raw)
+            except ValueError:
+                warnings.append(
+                    f"HAI_CAPACITY_GRANT_SESSIONS={grant_raw!r} is not an integer; using {grant_sessions}"
+                )
+            else:
+                if grant_sessions < 1:
+                    warnings.append(f"HAI_CAPACITY_GRANT_SESSIONS={grant_sessions} too small; using 1")
+                    grant_sessions = 1
+                elif grant_sessions > MAX_CAPACITY_GRANT_SESSIONS:
+                    warnings.append(
+                        f"HAI_CAPACITY_GRANT_SESSIONS={grant_sessions} too large; "
+                        f"using {MAX_CAPACITY_GRANT_SESSIONS}"
+                    )
+                    grant_sessions = MAX_CAPACITY_GRANT_SESSIONS
+
         return cls(
             hai_home=home,
             owner_gate=gate,
@@ -121,6 +148,7 @@ class Config:
             owner_touchid_timeout_seconds=touch_timeout,
             owner_touchid_fallback=touch_fallback,
             owner_touchid_helper=touch_helper,
+            capacity_grant_sessions=grant_sessions,
             warnings=tuple(warnings),
         )
 

@@ -10,11 +10,19 @@ def _invalid(name: str, detail: str) -> dict[str, Any]:
     return {"ok": False, "error": "invalid_args", "message": f"{name} {detail}"}
 
 
-def strict_int(value: Any, name: str, *, min_value: int | None = None) -> tuple[int | None, dict[str, Any] | None]:
+def strict_int(
+    value: Any,
+    name: str,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> tuple[int | None, dict[str, Any] | None]:
     if not isinstance(value, int) or isinstance(value, bool):
         return None, _invalid(name, "must be a literal integer")
     if min_value is not None and value < min_value:
         return None, _invalid(name, f"must be >= {min_value}")
+    if max_value is not None and value > max_value:
+        return None, _invalid(name, f"must be <= {max_value}")
     return value, None
 
 
