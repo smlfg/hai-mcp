@@ -63,7 +63,9 @@ from hai_mcp.paths import real_path
 from hai_mcp.storage import read_json, write_json
 
 OWNER_GATE_MODES = frozenset({"nonce", "ack_legacy"})
-GATE_ACTIONS = frozenset({"accept_next_step", "recontract", "abandon_mission"})
+GATE_ACTIONS = frozenset(
+    {"accept_next_step", "recontract", "abandon_mission", "grant_session_capacity"}
+)
 MAX_ATTEMPTS = 3
 _LIVE_CHALLENGE_STATUSES = frozenset({"pending", "approved"})
 
@@ -74,7 +76,7 @@ _NTFY_TIMEOUT_SECONDS = 5
 
 # macOS rejects or truncates a very long LAContext reason. Keep the decision text short.
 _TOUCHID_REASON_MAX = 120
-_EXCERPT_KEYS = ("next_step", "diff", "abandon_reason", "objective", "reason")
+_EXCERPT_KEYS = ("next_step", "diff", "abandon_reason", "sessions", "objective", "reason")
 _METHOD_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _HELPER_STDOUT_MAX = 8192
 
@@ -152,8 +154,11 @@ def build_touchid_reason(action: str, summary: str, preview: dict[str, Any], fp:
     tail = f"fp {prefix}"
     project = ""
     project_path = preview.get("project_path")
+    project_id = preview.get("project_id")
     if isinstance(project_path, str) and project_path.strip():
         project = Path(project_path).name
+    elif isinstance(project_id, str) and project_id.strip():
+        project = project_id.strip()
     elif isinstance(preview.get("mission_id"), str):
         project = str(preview["mission_id"])[-8:]
     head = f"{action} · {project}" if project else action
@@ -500,6 +505,49 @@ class OwnerGate:
             ):
                 count += 1
         return count
+
+    def challenge_overview(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Open and stale owner challenges, newest first.
+
+        A challenge the owner never answered must stay visible: an expired
+        request is not the same as no request. The meta-orchestrator needs the
+        id, the action and the remaining time to act, not a bare count.
+        """
+        if not self.challenges_dir.is_dir():
+            return []
+        now = time.time()
+        out: list[dict[str, Any]] = []
+        for path in self.challenges_dir.glob("C-*.json"):
+            record = read_json(path, None)
+            if not isinstance(record, dict):
+                continue
+            status = str(record.get("status") or "")
+            try:
+                expires_ts = float(record.get("expires_ts") or 0.0)
+            except (TypeError, ValueError):
+                expires_ts = 0.0
+            if status in _LIVE_CHALLENGE_STATUSES:
+                state = status
+            elif status == "expired" or (status == "pending" and expires_ts <= now):
+                state = "expired"
+            else:
+                continue  # consumed or cancelled: history, not open work
+            delivery = record.get("delivery")
+            channel = delivery.get("channel") if isinstance(delivery, dict) else None
+            out.append(
+                {
+                    "challenge_id": record.get("challenge_id"),
+                    "action": record.get("action"),
+                    "status": state,
+                    "summary": record.get("summary"),
+                    "channel": channel,
+                    "created_at": record.get("created_at"),
+                    "expires_at": record.get("expires_at"),
+                    "expires_in_seconds": max(int(expires_ts - now), 0),
+                }
+            )
+        out.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        return out[: max(int(limit), 0)]
 
     # ----- storage ---------------------------------------------------------
 
