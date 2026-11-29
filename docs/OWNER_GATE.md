@@ -35,7 +35,28 @@ fingerprint and therefore needs a new code or a new Touch ID prompt: what
 the owner approved is what gets written.
 
 Gated actions: `hai_accept_next_step`, `hai_recontract`,
-`hai_close_mission(closure="abandoned")`.
+`hai_close_mission(closure="abandoned")`, and `hai_authorize_session` for a capacity release
+(`grant_session_capacity`).
+
+## Capacity release
+
+`hai_authorize_session` does not fail silently when the session capacity of a
+project is exhausted. It raises a challenge for the action
+`grant_session_capacity`, bound to one exact release: project, UTC day and
+number of session slots. The owner approves once — Touch ID or one-time code —
+and the release is stored in `HAI_HOME/capacity/`, so every client of that
+project reads the same window until the day ends.
+
+That is the difference between one approval per crew and one approval per
+pane: ask for the whole crew (`capacity_sessions=4` for four panes, or
+`HAI_CAPACITY_GRANT_SESSIONS=4`), and the remaining panes work without another
+prompt until the released capacity is used up. Then the next request raises a
+new challenge — visible in `hai_status` under `owner_challenges`, not a pane that
+stands still.
+
+The release is capacity, not authority: it raises the number of concurrent
+leases for the project and day, and nothing else. It never widens the paths,
+the criteria or the capabilities of the contract.
 
 ## Owner channels
 

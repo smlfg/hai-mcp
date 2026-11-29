@@ -57,7 +57,7 @@ human. Concretely, an MCP control-plane:
 | Concern | What HAI-MCP exposes for it |
 |---|---|
 | **Mission contract** | `hai_open_mission`, `hai_get_contract`, `hai_recontract` |
-| **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned |
+| **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned; exhausted capacity raises an owner challenge |
 | **Activity classification** | `hai_check_activity` / `hai_drift_check` — on-contract vs. off-contract |
 | **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes |
 | **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` |
@@ -84,6 +84,11 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 - **Time-bounded session leases** — `hai_authorize_session` binds a lease to
   a mission id, a contract version, a duration, a role, a contribution, and
   a claimed criterion set.
+- **Capacity window per project and day** — when the session capacity of a
+  project is exhausted, `hai_authorize_session` raises an owner challenge
+  instead of failing silently. One approval (Touch ID or one-time code)
+  releases N session slots for that project and day, so a crew of panes does
+  not ask the owner once per pane.
 - **Deterministic drift check** — `hai_check_activity` classifies planned or
   observed activity against the contract without ever calling an LLM.
 - **Two-principal owner gate**:
