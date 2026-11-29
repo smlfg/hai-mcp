@@ -34,7 +34,7 @@
 | `hai_mission_start` | mission + contract v1 | thin wrapper over `hai_open_mission`; same gate |
 | `hai_drift_check` | audit only | thin wrapper over `hai_check_activity`; valid session lease |
 | `hai_proof` | terminal mission state (completed) | thin wrapper over `hai_close_mission`; verified evidence per criterion |
-| `hai_stop` | day-stop record + lease invalidation | none (does not close missions) |
+| `hai_stop` | day-stop record + lease invalidation | own lease (`session_id`): none; foreign leases: **owner gate** (one-time code / Touch ID; `ack_legacy`: owner_ack=true + reason). Does not close missions |
 
 ## Tool annotations
 
@@ -69,7 +69,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 
 ## Owner gate
 
-The owner is a separate principal. Default mode `nonce`: the server delivers a one-time code through an owner channel the client cannot read (`file` or `ntfy`), or — on macOS with `HAI_OWNER_CHANNEL=touchid` — the server process itself shows a Touch ID prompt and records the approval. The client can pass a code channel only with a code a human relayed, and can pass Touch ID only by calling again after that process observed a successful biometric for the same fingerprint. `ack_legacy` keeps the old self-asserted `owner_ack`. Full contract: `docs/OWNER_GATE.md`.
+The owner is a separate principal. Default mode `nonce`: the server delivers a one-time code through an owner channel the client cannot read (`file` or `ntfy`), or — on macOS with `HAI_OWNER_CHANNEL=touchid` — the server process itself shows a Touch ID prompt and records the approval. The client can pass a code channel only with a code a human relayed, and can pass Touch ID only by calling again after that process observed a successful biometric for the same fingerprint. `ack_legacy` keeps the old self-asserted `owner_ack`. Gated actions: `hai_accept_next_step`, `hai_recontract`, `hai_close_mission(closure="abandoned")`, `hai_stop` without `session_id`. Full contract: `docs/OWNER_GATE.md`.
 
 ## Paths
 
@@ -116,6 +116,15 @@ Structured JSON in tool result with `ok: false` and `error` code:
 ## Transport note
 
 Optional `streamable-http` transport is trusted-localhost or bearer-token gated (`HAI_HTTP_TOKEN`); it is not adversarial owner authentication.
+
+## Lease release
+
+- `hai_stop` with `session_id` ends exactly that session lease. A session may release
+  its own lease; foreign leases stay `active` and stay usable. No owner gate.
+- `hai_stop` without `session_id` ends every active lease of the active mission. That
+  touches foreign leases, so it is owner-gated.
+- `hai_recontract` and `hai_close_mission` end every lease of their mission (owner-gated
+  by contract).
 
 ## Session / close device fields
 

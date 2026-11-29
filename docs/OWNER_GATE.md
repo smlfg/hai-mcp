@@ -35,7 +35,8 @@ fingerprint and therefore needs a new code or a new Touch ID prompt: what
 the owner approved is what gets written.
 
 Gated actions: `hai_accept_next_step`, `hai_recontract`,
-`hai_close_mission(closure="abandoned")`.
+`hai_close_mission(closure="abandoned")`, `hai_stop` without `session_id`
+(ending leases that are not the caller's own).
 
 ## Owner channels
 

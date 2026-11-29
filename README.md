@@ -60,7 +60,7 @@ human. Concretely, an MCP control-plane:
 | **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned |
 | **Activity classification** | `hai_check_activity` / `hai_drift_check` — on-contract vs. off-contract |
 | **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes |
-| **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` |
+| **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` / `stop` |
 | **Evidence & closure** | `hai_proof`, `hai_close_mission`, `hai_stop` |
 | **Inbox & intake** | `hai_intake`, `hai_distill`, `hai_park`, `hai_park_item` |
 | **Recovery** | `hai_checkpoint`, `hai_recover` |
@@ -84,6 +84,9 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 - **Time-bounded session leases** — `hai_authorize_session` binds a lease to
   a mission id, a contract version, a duration, a role, a contribution, and
   a claimed criterion set.
+- **Scoped lease release** — a session ends only the lease it holds itself
+  (`hai_stop` with `session_id`). Ending foreign leases is the owner's
+  decision: `hai_stop` without a session id needs the owner gate.
 - **Deterministic drift check** — `hai_check_activity` classifies planned or
   observed activity against the contract without ever calling an LLM.
 - **Two-principal owner gate**:
@@ -339,7 +342,8 @@ HAI-MCP is intentionally narrow. **It does not:**
   `mcp>=1.9.0,<2`; a v2 of MCP will require a separate migration slice.
 - **No revocation list / no kill-switch API.** Lease invalidation happens
   via recontract, mission close, or `hai_stop`; there is no out-of-band
-  *"revoke everything right now"* tool.
+  *"revoke everything right now"* tool. A session may only release its own
+  lease — ending foreign leases needs the owner gate.
 - **No automatic recovery from a corrupted `HAI_HOME`.** If the global
   state directory is corrupted, the server fails closed — by design, but
   recovery is manual (see `hai_recover`).
