@@ -113,6 +113,22 @@ Structured JSON in tool result with `ok: false` and `error` code:
 
 `owner_gate_required` carries `detail`: `malformed_owner_code`, `invalid_owner_code`, `no_pending_challenge`; or `status: pending_owner_code` / `owner_approved` with the `challenge_id`. `owner_denied` carries `detail`: `user_cancel`, `timeout`, `auth_failed`, `fingerprint_mismatch`, `reason_mismatch`. See `docs/OWNER_GATE.md`.
 
+### Actionable validation errors
+
+Every failed tool call (`ok: false`) additionally carries:
+
+- `example_call` — a valid invocation of the same tool. Placeholders are filled from the actual call only when that value is valid itself, so a malformed `mission_id` is never copied into the example.
+- `valid_fields` — the allowed field names per map-shaped argument (the mutable contract fields of `hai_recontract.changes`, the fields of one `done_criteria` object, the fields of the `constraints` map).
+- `valid_values` — the allowed values per closed-vocabulary argument (`hai_recontract.mode`, `hai_close_mission.closure`, the capabilities of the contract) and, for criteria, the criterion ids of the **current mission**.
+
+The same information is appended to `message`, so a caller that only reads the message still sees the example call and the valid lists:
+
+```
+unknown recontract field: max_parallel_sessions | example: hai_recontract(mission_id="M-20261116T104600-1a2b3c4d", contract_version=3, reason="scope changed", changes={"objective": "new bounded objective"}, mode="normal") | valid fields (changes): artifact, constraints, done_criteria, non_goals, objective | valid values (mode): blocker, break_glass, normal
+```
+
+The vocabularies live in `src/hai_mcp/contract_fields.py`; the example calls and the wiring live in `src/hai_mcp/errhelp.py`. The server still never calls a model.
+
 ## Transport note
 
 Optional `streamable-http` transport is trusted-localhost or bearer-token gated (`HAI_HTTP_TOKEN`); it is not adversarial owner authentication.
