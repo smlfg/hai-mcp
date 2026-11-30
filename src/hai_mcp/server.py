@@ -12,6 +12,7 @@ from pydantic import Field
 
 from hai_mcp.boundary import strict_optional_time_limit_hours
 from hai_mcp.config import Config, SERVER_NAME
+from hai_mcp.errhelp import decorate
 from hai_mcp.http_transport import http_bind_allowed, http_token_from_env, wrap_with_bearer_token
 from hai_mcp.state import ControlPlane
 
@@ -40,6 +41,16 @@ def _json(result: dict[str, Any]) -> str:
     return json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True)
 
 
+def _tool_json(tool: str, result: dict[str, Any], **call: Any) -> str:
+    """Serialize a tool result.
+
+    A failed call additionally carries a valid example call and the valid
+    field/value lists (see hai_mcp.errhelp), so a caller that guessed wrong can
+    retry without guessing again.
+    """
+    return _json(decorate(tool, result, call))
+
+
 @mcp.tool(
     annotations=ToolAnnotations(
         readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
@@ -58,7 +69,7 @@ def hai_health(
     next-step flags. Pass any build.warnings on to the owner verbatim. Read-only. Returns
     JSON with ok and health fields.
     """
-    return _json(get_control_plane().health(project_path))
+    return _tool_json("hai_health", get_control_plane().health(project_path), project_path=project_path)
 
 
 @mcp.tool(
@@ -76,7 +87,7 @@ def hai_status(
     Use this when you need current control-plane state; use hai_health instead to diagnose
     the server or project path itself. Read-only. Returns JSON with ok and the status fields.
     """
-    return _json(get_control_plane().status(project_path))
+    return _tool_json("hai_status", get_control_plane().status(project_path), project_path=project_path)
 
 
 @mcp.tool(
@@ -96,7 +107,11 @@ def hai_get_next_step(
     promote a proposal under the owner gate. Read-only. Returns JSON with ok, exists, path,
     content, and source.
     """
-    return _json(get_control_plane().get_next_step(project_path))
+    return _tool_json(
+        "hai_get_next_step",
+        get_control_plane().get_next_step(project_path),
+        project_path=project_path,
+    )
 
 
 @mcp.tool(
@@ -118,7 +133,11 @@ def hai_read_artifacts(
     only the canonical next step. Character counts are capped per artifact. Returns JSON with
     ok, artifacts, and present.
     """
-    return _json(get_control_plane().read_artifacts(project_path, max_chars=max_chars))
+    return _tool_json(
+        "hai_read_artifacts",
+        get_control_plane().read_artifacts(project_path, max_chars=max_chars),
+        project_path=project_path,
+    )
 
 
 @mcp.tool(
@@ -138,7 +157,7 @@ def hai_park(
     hai_park_item instead for a mission-linked idea with origin and rationale. Additive
     write; no model calls. Returns JSON with ok, path, and active_unchanged.
     """
-    return _json(get_control_plane().park(text, tags=tags))
+    return _tool_json("hai_park", get_control_plane().park(text, tags=tags))
 
 
 @mcp.tool(
@@ -161,7 +180,11 @@ def hai_set_focus(
     become lanes. Repeating the same focus is idempotent. Returns JSON with ok, focus_id,
     active, and active_count, or max_active_lanes.
     """
-    return _json(get_control_plane().set_focus(focus_id, project_path=project_path, label=label))
+    return _tool_json(
+        "hai_set_focus",
+        get_control_plane().set_focus(focus_id, project_path=project_path, label=label),
+        project_path=project_path,
+    )
 
 
 @mcp.tool(
@@ -183,7 +206,11 @@ def hai_propose_next_step(
     and use hai_accept_next_step to promote the proposal under the owner gate. Does not change
     NEXT_STEP.md. Returns JSON with ok, path, and canonical=false.
     """
-    return _json(get_control_plane().propose_next_step(project_path, content))
+    return _tool_json(
+        "hai_propose_next_step",
+        get_control_plane().propose_next_step(project_path, content),
+        project_path=project_path,
+    )
 
 
 @mcp.tool(
@@ -219,14 +246,16 @@ def hai_accept_next_step(
     owner_code, then a second call with the owner code; legacy mode needs owner_ack=true plus
     reason. Bound to the exact content and single-use; returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_accept_next_step",
         get_control_plane().accept_next_step(
             project_path,
             owner_ack=owner_ack,
             reason=reason,
             content=content,
             owner_code=owner_code,
-        )
+        ),
+        project_path=project_path,
     )
 
 
@@ -250,7 +279,11 @@ def hai_checkpoint(
     the latest or named checkpoint. Each call creates a new checkpoint id. Returns JSON with
     ok, checkpoint_id, path, and meta.
     """
-    return _json(get_control_plane().checkpoint(note=note, project_path=project_path))
+    return _tool_json(
+        "hai_checkpoint",
+        get_control_plane().checkpoint(note=note, project_path=project_path),
+        project_path=project_path,
+    )
 
 
 @mcp.tool(
@@ -269,7 +302,7 @@ def hai_recover(
     snapshot. Read-only advice only. Returns JSON with ok, mode, checkpoint_id,
     snapshot_active, and next_action.
     """
-    return _json(get_control_plane().recover(checkpoint_id=checkpoint_id))
+    return _tool_json("hai_recover", get_control_plane().recover(checkpoint_id=checkpoint_id))
 
 
 @mcp.tool(
@@ -317,7 +350,8 @@ def hai_open_mission(
     active mission can be superseded with supersede_orphan=true and a reason under the owner
     gate. Purely additive when no mission is active; returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_open_mission",
         get_control_plane().open_mission(
             objective=objective,
             artifact=artifact,
@@ -329,7 +363,7 @@ def hai_open_mission(
             supersede_reason=supersede_reason,
             owner_ack=owner_ack,
             owner_code=owner_code,
-        )
+        ),
     )
 
 
@@ -368,7 +402,8 @@ def hai_authorize_session(
     instead to read that contract. The mission must be active and the contract version must
     match. Returns JSON with ok, session_id, and lease fields, or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_authorize_session",
         get_control_plane().authorize_session(
             mission_id=mission_id,
             contract_version=contract_version,
@@ -381,7 +416,10 @@ def hai_authorize_session(
             criterion_ids=criterion_ids,
             device_id=device_id,
             harness_id=harness_id,
-        )
+        ),
+        mission_id=mission_id,
+        contract_version=contract_version,
+        criterion_ids=criterion_ids,
     )
 
 
@@ -404,14 +442,17 @@ def hai_bind_project(
     Use this when mapping a device path to a project; use hai_health instead to check path
     usability only. Requires owner_ack=true plus reason. Returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_bind_project",
         get_control_plane().bind_project(
             project_id=project_id,
             device_id=device_id,
             local_path=local_path,
             owner_ack=owner_ack,
             reason=reason,
-        )
+        ),
+        project_id=project_id,
+        device_id=device_id,
     )
 
 
@@ -429,7 +470,11 @@ def hai_get_contract(
     to change it under the owner gate, or hai_check_activity to check activity. Read-only.
     Returns JSON with ok and the contract.
     """
-    return _json(get_control_plane().get_contract(session_id))
+    return _tool_json(
+        "hai_get_contract",
+        get_control_plane().get_contract(session_id),
+        session_id=session_id,
+    )
 
 
 @mcp.tool(
@@ -468,7 +513,8 @@ def hai_check_activity(
     lightweight wrapper over the same engine. Requires a valid session lease and writes audit
     only. Returns JSON with ok and the classification.
     """
-    return _json(
+    return _tool_json(
+        "hai_check_activity",
         get_control_plane().check_activity(
             session_id=session_id,
             activity_step=activity_step,
@@ -478,7 +524,9 @@ def hai_check_activity(
             activity_kind=activity_kind,
             evidence=evidence,
             declares_blocker=declares_blocker,
-        )
+        ),
+        session_id=session_id,
+        criterion_id=criterion_id,
     )
 
 
@@ -504,14 +552,17 @@ def hai_park_item(
     hai_park instead for a quick inbox thought. The contract is unchanged. Returns JSON with
     ok and the parking record.
     """
-    return _json(
+    return _tool_json(
+        "hai_park_item",
         get_control_plane().park_item(
             idea=idea,
             origin_session_id=origin_session_id,
             trigger_event=trigger_event,
             mission_id=mission_id,
             rationale=rationale,
-        )
+        ),
+        origin_session_id=origin_session_id,
+        mission_id=mission_id,
     )
 
 
@@ -548,7 +599,8 @@ def hai_recontract(
     call, then takes an owner_code; legacy mode uses owner_ack=true. Destructive because it
     replaces contract state and revokes leases; returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_recontract",
         get_control_plane().recontract(
             mission_id=mission_id,
             contract_version=contract_version,
@@ -558,7 +610,9 @@ def hai_recontract(
             owner_ack=owner_ack,
             break_glass_marker=break_glass_marker,
             owner_code=owner_code,
-        )
+        ),
+        mission_id=mission_id,
+        contract_version=contract_version,
     )
 
 
@@ -598,7 +652,8 @@ def hai_close_mission(
     needs the owner gate and reason. Destructive terminal state change with lease revocation;
     returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_close_mission",
         get_control_plane().close_mission(
             mission_id=mission_id,
             contract_version=contract_version,
@@ -608,7 +663,9 @@ def hai_close_mission(
             owner_ack=owner_ack,
             device_id=device_id,
             owner_code=owner_code,
-        )
+        ),
+        mission_id=mission_id,
+        contract_version=contract_version,
     )
 
 
@@ -629,7 +686,7 @@ def hai_intake(
     one decision plus one next step, or hai_park for a plain inbox item. Never actionable and
     never starts an agent. Returns JSON with ok and intake_id.
     """
-    return _json(get_control_plane().intake(raw))
+    return _tool_json("hai_intake", get_control_plane().intake(raw))
 
 
 @mcp.tool(
@@ -656,13 +713,15 @@ def hai_distill(
     hai_park to park a single thought. Enforces cardinality and rejects bundled multi-line
     plans. Returns JSON with ok, decision, next_step, and parked_count.
     """
-    return _json(
+    return _tool_json(
+        "hai_distill",
         get_control_plane().distill(
             intake_id=intake_id,
             decision=decision,
             next_step=next_step,
             parklist=parklist,
-        )
+        ),
+        intake_id=intake_id,
     )
 
 
@@ -702,9 +761,10 @@ def hai_mission_start(
     if time_limit_hours is not None:
         tl, err = strict_optional_time_limit_hours(time_limit_hours)
         if err:
-            return _json(err)
+            return _tool_json("hai_mission_start", err, time_limit_hours=time_limit_hours)
         merged["time_limit_hours"] = tl
-    return _json(
+    return _tool_json(
+        "hai_mission_start",
         get_control_plane().open_mission(
             objective=problem,
             artifact=artifact,
@@ -712,7 +772,7 @@ def hai_mission_start(
             non_goals=non_goals,
             constraints=merged,
             owner=owner,
-        )
+        ),
     )
 
 
@@ -752,7 +812,8 @@ def hai_drift_check(
     surface. Requires a valid session lease and writes audit only. Returns JSON with ok and the
     classification.
     """
-    return _json(
+    return _tool_json(
+        "hai_drift_check",
         get_control_plane().check_activity(
             session_id=session_id,
             activity_step=activity_step,
@@ -762,7 +823,9 @@ def hai_drift_check(
             activity_kind=activity_kind,
             evidence=evidence,
             declares_blocker=declares_blocker,
-        )
+        ),
+        session_id=session_id,
+        criterion_id=criterion_id,
     )
 
 
@@ -791,7 +854,8 @@ def hai_proof(
     abandon or close with more options. Thin wrapper over hai_close_mission in completed mode;
     destructive terminal state change. Returns JSON with ok or error.
     """
-    return _json(
+    return _tool_json(
+        "hai_proof",
         get_control_plane().close_mission(
             mission_id=mission_id,
             contract_version=contract_version,
@@ -799,7 +863,9 @@ def hai_proof(
             outcome_summary=outcome_summary,
             closure="completed",
             device_id=device_id,
-        )
+        ),
+        mission_id=mission_id,
+        contract_version=contract_version,
     )
 
 
@@ -827,14 +893,16 @@ def hai_stop(
     manual_practice records what the owner did by hand. Returns JSON with ok, status, stop_id,
     and revoked_sessions.
     """
-    return _json(
+    return _tool_json(
+        "hai_stop",
         get_control_plane().stop_day(
             day=day,
             loop_closed=loop_closed,
             clearer=clearer,
             agency_gained=agency_gained,
             manual_practice=manual_practice,
-        )
+        ),
+        day=day,
     )
 
 
