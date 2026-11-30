@@ -13,6 +13,11 @@ from typing import Any
 
 from hai_mcp.boundary import strict_constraint_max_parallel, strict_int, strict_optional_time_limit_hours
 from hai_mcp.config import Config, ensure_hai_home
+from hai_mcp.contract_fields import (
+    RECONTRACT_MUTABLE_FIELDS,
+    RECONTRACT_SYSTEM_FIELDS,
+    VALID_RECONTRACT_MODES,
+)
 from hai_mcp.ids import (
     IdentifierError,
     require_mission_id,
@@ -33,21 +38,6 @@ VAGUE_OBJECTIVE_PATTERNS = (
     re.compile(r"^\s*everything\s*$", re.I),
     re.compile(r"^\s*misc(?:ellaneous)?\s*$", re.I),
 )
-RECONTRACT_MUTABLE_FIELDS = frozenset({"objective", "artifact", "done_criteria", "non_goals", "constraints"})
-RECONTRACT_SYSTEM_FIELDS = frozenset(
-    {
-        "mission_id",
-        "contract_version",
-        "contract_hash",
-        "status",
-        "created_at",
-        "recontracted_at",
-        "recontract_reason",
-        "recontract_mode",
-    }
-)
-VALID_RECONTRACT_MODES = frozenset({"normal", "blocker", "break_glass"})
-
 
 def _utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -831,6 +821,8 @@ class MissionEngine:
                     "error": "invalid_args",
                     "message": "contribution must reference at least one valid done criterion id",
                     "clause": "authorize_session.criterion_ids",
+                    # The caller needs the criterion ids of THIS mission to retry.
+                    "valid_criterion_ids": sorted(valid_ids),
                 }
 
             max_parallel = int(contract.get("constraints", {}).get("max_parallel_sessions", 1))
@@ -859,6 +851,7 @@ class MissionEngine:
                     "error": "invalid_args",
                     "message": "requested capabilities exceed contract allowances",
                     "clause": "constraints.capabilities",
+                    "valid_capabilities": sorted(allowed_caps),
                 }
 
             contract_project_id = self._contract_project_id(contract)
@@ -1184,6 +1177,9 @@ class MissionEngine:
             "criterion_id": crit_id or None,
             "evidence": evidence,
         }
+        if clause == "done_criteria.scope":
+            # The caller needs the criterion ids of THIS mission to retry.
+            result["valid_criterion_ids"] = sorted(valid_ids)
         self.append_audit(
             "activity_checked",
             {
@@ -1678,7 +1674,14 @@ class MissionEngine:
             return {"ok": False, "error": "invalid_args", "message": "outcome_summary is required for completion"}
 
         if not isinstance(evidence, dict):
-            return {"ok": False, "error": "invalid_args", "message": "evidence must be an object mapping criterion ids to records"}
+            return {
+                "ok": False,
+                "error": "invalid_args",
+                "message": "evidence must be an object mapping criterion ids to records",
+                "valid_criterion_ids": sorted(
+                    str(c["id"]) for c in contract.get("done_criteria", [])
+                ),
+            }
 
         verified: dict[str, Any] = {}
         missing: list[str] = []
