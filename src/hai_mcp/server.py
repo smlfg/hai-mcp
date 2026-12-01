@@ -387,6 +387,30 @@ def hai_authorize_session(
 
 @mcp.tool(
     annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False
+    )
+)
+def hai_release_session(
+    session_id: Annotated[
+        str, Field(description="Session lease id to release; this session's own lease.")
+    ],
+    reason: Annotated[
+        str | None, Field(description="Optional reason recorded with the release.")
+    ] = None,
+) -> str:
+    """End exactly one session lease — the caller's own — without touching the mission.
+
+    Use this when a finished session gives its lease back; use hai_stop instead for the
+    mission-wide day stop, which invalidates every lease of the whole mission. The mission
+    stays active and all other session leases keep running. Destructive because it ends the
+    execution rights of this lease; idempotent because releasing twice leaves the same
+    state. Returns JSON with ok, status, released, session_id, and mission_id.
+    """
+    return _json(get_control_plane().release_session(session_id, reason=reason))
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
     )
 )
@@ -823,7 +847,8 @@ def hai_stop(
     """Hard day terminal: record the three answers, invalidate active leases, and plan no next day.
 
     Use this when ending the workday; use hai_close_mission or hai_proof instead to finish a
-    mission, because stop does not close missions. Destructive because it invalidates leases;
+    mission, because stop does not close missions, and use hai_release_session instead when
+    only your own lease should end. Destructive because it invalidates leases;
     manual_practice records what the owner did by hand. Returns JSON with ok, status, stop_id,
     and revoked_sessions.
     """
