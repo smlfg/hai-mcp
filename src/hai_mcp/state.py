@@ -512,6 +512,14 @@ class ControlPlane:
             harness_id=harness_id,
         )
 
+    def release_session(self, session_id: str, reason: str | None = None) -> dict[str, Any]:
+        """End one session lease — the caller's own — without touching the mission.
+
+        Thin wrapper over MissionEngine.release_session: the mission stays active, other
+        session leases stay valid, and no day-stop record is written.
+        """
+        return self.mission.release_session(session_id, reason=str(reason or ""))
+
     def bind_project(
         self,
         project_id: str,

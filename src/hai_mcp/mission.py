@@ -299,6 +299,67 @@ class MissionEngine:
                 revoked.append(session["session_id"])
         return revoked
 
+    def release_session(self, session_id: str, reason: str = "") -> dict[str, Any]:
+        """Release exactly one session lease — the caller's own.
+
+        Scope is deliberately narrow: only the named lease ends. The mission stays
+        active, every other lease keeps running, and no day-stop record is written.
+        The mission-wide day stop stays hai_stop (it revokes every lease).
+        """
+        err = self._reject_session_id(session_id)
+        if err:
+            return err
+
+        with mission_state_lock(self.cfg.hai_home):
+            session = self.get_session(session_id)
+            if not session:
+                return {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": f"session not found: {session_id}",
+                }
+
+            mission_id = str(session.get("mission_id", ""))
+            status = str(session.get("status", ""))
+            if status in ("released", "revoked", "expired"):
+                # Already terminated: nothing changes, no other lease is touched.
+                return {
+                    "ok": True,
+                    "status": status,
+                    "released": False,
+                    "session_id": session_id,
+                    "mission_id": mission_id,
+                    "message": f"lease already {status}; mission and other leases untouched",
+                }
+            if status != "active":
+                return {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": f"unknown session status: {status!r}",
+                }
+
+            session["status"] = "released"
+            session["released_at"] = _utc_now()
+            session["release_reason"] = str(reason or "").strip() or "session_released"
+            self.save_session(session)
+            audit = self.append_audit(
+                "session_released",
+                {
+                    "mission_id": mission_id,
+                    "session_id": session_id,
+                    "reason": session["release_reason"],
+                },
+            )
+            return {
+                "ok": True,
+                "status": "released",
+                "released": True,
+                "session_id": session_id,
+                "mission_id": mission_id,
+                "audit_event_id": audit["event_id"],
+                "message": "own lease released; mission and other sessions untouched",
+            }
+
     def _validate_open_payload(
         self,
         objective: str,
