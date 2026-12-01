@@ -16,6 +16,7 @@ from hai_mcp.config import Config, ensure_hai_home
 from hai_mcp.ids import (
     IdentifierError,
     require_mission_id,
+    validate_harness_id,
     validate_mission_id,
     validate_session_id,
 )
@@ -891,10 +892,13 @@ class MissionEngine:
                 lease_device_id = str(device_id)
 
             if harness_id:
-                ok, msg = validate_ident(str(harness_id), "harness_id")
+                # harness_id is an opaque harness label (Claude Code sends its session
+                # UUID verbatim), not a HAI-internal ident: it must keep the exact
+                # bytes so a client hook can compare it against its own session id.
+                ok, msg = validate_harness_id(harness_id)
                 if not ok:
                     return {"ok": False, "status": "denied", "error": "invalid_args", "message": msg}
-                lease_harness_id = str(harness_id)
+                lease_harness_id = harness_id
 
             session_id = _new_id("S")
             granted_at = _utc_now()
@@ -1004,6 +1008,7 @@ class MissionEngine:
             "expires_at": expires_at,
             "project_id": project_id,
             "device_id": session_device_id,
+            "harness_id": session.get("harness_id"),
             "mount_path": mount_path,
             "contract": contract,
             "done_criteria": contract.get("done_criteria", []),

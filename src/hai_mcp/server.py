@@ -360,7 +360,15 @@ def hai_authorize_session(
         str | None,
         Field(description="Optional device id; required when the contract has a project_id."),
     ] = None,
-    harness_id: Annotated[str | None, Field(description="Optional harness identifier.")] = None,
+    harness_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional harness identifier, stored verbatim on the lease. A Claude Code "
+                "session UUID is accepted as-is (it may start with a digit)."
+            )
+        ),
+    ] = None,
 ) -> str:
     """Grant a time-bounded session lease tied to the mission id and exact contract version.
 

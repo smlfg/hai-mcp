@@ -149,6 +149,76 @@ def test_authorize_thinkpad_get_contract_shares_identity(
     assert got["mount_path"] == str(thinkpad_root.resolve())
 
 
+# A random UUID starts with a digit in roughly 10 of 16 cases: a Claude Code session
+# id must be usable as harness_id without rewriting it (the Claude PreToolUse hook
+# compares the lease harness_id with the unmodified session id).
+CLAUDE_SESSION_UUID = "3f9c7e21-4c0b-4f6a-9b7d-2f1c8a5e0d33"
+
+
+def test_authorize_session_accepts_digit_leading_uuid_harness_id(
+    plane: ControlPlane,
+    macbook_root: Path,
+) -> None:
+    opened = _open_project_id(plane, macbook_root)
+    auth = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="claude-code",
+        role="builder",
+        contribution="edit src/x.py",
+        expected_result="file exists",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+        device_id="macbook",
+        harness_id=CLAUDE_SESSION_UUID,
+    )
+    assert auth["ok"] is True
+    # stored byte-for-byte: the hook compares the lease value with its session id
+    assert auth["session_lease"]["harness_id"] == CLAUDE_SESSION_UUID
+    stored = plane.mission.get_session(auth["session_id"])
+    assert stored is not None
+    assert stored["harness_id"] == CLAUDE_SESSION_UUID
+    # a hook that only knows the session id must be able to read the lease identity
+    got = plane.get_contract(auth["session_id"])
+    assert got["ok"] is True
+    assert got["harness_id"] == CLAUDE_SESSION_UUID
+
+
+@pytest.mark.parametrize(
+    "bad_harness_id",
+    [
+        "has space",
+        " cursor",
+        "cursor ",
+        "curs\tor",
+        "a/../b",
+        "x" * 129,
+    ],
+)
+def test_authorize_session_rejects_invalid_harness_id(
+    plane: ControlPlane,
+    macbook_root: Path,
+    bad_harness_id: str,
+) -> None:
+    opened = _open_project_id(plane, macbook_root)
+    auth = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="claude-code",
+        role="builder",
+        contribution="edit src/x.py",
+        expected_result="file exists",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+        device_id="macbook",
+        harness_id=bad_harness_id,
+    )
+    assert auth["ok"] is False
+    assert auth["status"] == "denied"
+    assert auth["error"] == "invalid_args"
+    assert "harness_id" in auth["message"]
+
+
 def test_check_activity_resolves_thinkpad_mount_not_macbook(
     plane: ControlPlane,
     macbook_root: Path,
