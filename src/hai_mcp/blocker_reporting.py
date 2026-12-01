@@ -5,9 +5,15 @@ denial) reports the defect here instead of asking the owner a second time.
 The report is sanitized, reduced to a structured shape and published as one
 issue in the fixed repository smlfg/hai-mcp.
 
-Fail-closed for the content of a report: a report without problem, observed,
-expected, blocked action, HAI responsibility or evidence is rejected, and so is
-a report with an unknown category.
+Fail-closed for content, forgiving for the vocabulary:
+
+* A report without problem, observed, expected, blocked action, HAI
+  responsibility or evidence is rejected.
+* An unknown category is **not** a rejection. It falls back to the category
+  "other" and keeps the original value as "reported_category", because the
+  reporting path is needed most exactly when a report is rejected (issue #31).
+* Every rejection names the valid categories and shows a valid example call
+  ("valid_categories" and "example_call"), so nobody has to guess.
 
 The publisher needs neither a lease nor the control plane. It is a separate,
 process-safe path: the pending report is written locally before any network
@@ -78,12 +84,14 @@ FIELDS: frozenset[str] = frozenset(
         "cause_confidence",
         "cause_evidence",
         "category",
+        "category_fallback",
         "error_code",
         "evidence",
         "expected",
         "hai_responsibility",
         "observed",
         "problem",
+        "reported_category",
         "session",
         "unexpected_gate",
         "unexpected_gate_evidence",
@@ -97,6 +105,20 @@ CAUSE_CONFIDENCES: tuple[str, ...] = ("unknown", "suspected", "confirmed")
 # Bounds of one published report.
 MAX_EVIDENCE_ITEMS = 12
 MAX_REPORT_CHARS = 18_000
+
+# A valid report. It is returned with every rejection, so that the caller can
+# correct its call without a second guessing round.
+EXAMPLE_REPORT: dict[str, Any] = {
+    "category": "contract_violation",
+    "problem": "hai_recontract rejects a contract update with a valid field",
+    "observed": "hai_recontract returned ok=false, status=invalid_report",
+    "expected": "hai_recontract accepts the update and returns the new contract version",
+    "blocked_action": "renew the mission contract before the next session starts",
+    "hai_responsibility": "HAI-MCP rejected a contract update that matches the contract",
+    "evidence": ["hai_recontract returned error=unknown recontract field"],
+    "cause_confidence": "unknown",
+}
+
 
 class ReportValidationError(ValueError):
     """A report that cannot be published, with a human readable reason."""
@@ -113,6 +135,28 @@ class PublishFailure(Exception):
         super().__init__(kind)
         self.kind = kind
         self.definitely_not_created = definitely_not_created
+
+
+def example_call() -> dict[str, Any]:
+    """A valid report the caller can send as-is."""
+    return dict(EXAMPLE_REPORT)
+
+
+def invalid_report(detail: str) -> dict[str, Any]:
+    """The error contract of a rejected report.
+
+    The reason names the valid categories and the payload carries a valid
+    example call, so a rejected report can be corrected without guessing the
+    vocabulary again (issue #31).
+    """
+    return {
+        "ok": False,
+        "status": "invalid_report",
+        "error": f"{detail}. Valid categories: {', '.join(CATEGORIES)}.",
+        "detail": detail,
+        "valid_categories": list(CATEGORIES),
+        "example_call": example_call(),
+    }
 
 
 # The sanitizer is taken over unchanged from the deployed implementation: it is the
@@ -148,12 +192,21 @@ def sanitize(value: str) -> str:
     return ''.join(ch for ch in value if ch in '\n\t' or ord(ch) >= 32)[:6000]
 
 
-def resolve_category(raw: dict[str, Any]) -> str:
-    """Return the reported category; an unknown category is rejected."""
-    category = raw.get("category")
-    if not isinstance(category, str) or category not in CATEGORIES:
-        raise ReportValidationError("unsupported problem category")
-    return category
+def resolve_category(raw: dict[str, Any]) -> tuple[str, bool, str | None]:
+    """Map the reported category onto the closed vocabulary.
+
+    An unknown category never rejects the report: it falls back to "other" and
+    the original value is kept, so the report still reaches the owner
+    (issue #31).
+    """
+    raw_category = raw.get("category")
+    known = isinstance(raw_category, str) and raw_category in CATEGORIES
+    if known and raw.get("category_fallback") is not True:
+        return raw_category, False, None
+    reported = raw.get("reported_category")
+    if not isinstance(reported, str) or not reported.strip():
+        reported = raw_category if isinstance(raw_category, str) and raw_category.strip() else None
+    return FALLBACK_CATEGORY, True, reported
 
 
 def clean_report(raw: Any) -> dict[str, Any]:
@@ -165,7 +218,7 @@ def clean_report(raw: Any) -> dict[str, Any]:
         raise ReportValidationError(
             "report must contain only supported structured fields; repository overrides are forbidden"
         )
-    category = resolve_category(raw)
+    category, fallback, reported_category = resolve_category(raw)
     unexpected = raw.get("unexpected_gate", False)
     if type(unexpected) is not bool:
         raise ReportValidationError("unexpected_gate must be boolean")
@@ -185,6 +238,9 @@ def clean_report(raw: Any) -> dict[str, Any]:
                 "unexpected gate needs contract_violation, concrete reason and evidence"
             )
     output: dict[str, Any] = {"category": category}
+    if fallback:
+        output["reported_category"] = reported_category
+        output["category_fallback"] = True
     if unexpected:
         output.update(
             unexpected_gate=True,
@@ -264,6 +320,14 @@ def body_for(report: dict[str, Any], marker: str) -> str:
         "## Evidence",
     ]
     sections.extend("- " + item for item in report["evidence"])
+    if report.get("category_fallback"):
+        reported = report.get("reported_category") or "unknown"
+        sections.insert(
+            1,
+            "## Category\n"
+            f"Reported as {FALLBACK_CATEGORY}: {reported} is not a valid category. "
+            f"Valid categories: {', '.join(CATEGORIES)}.",
+        )
     if report.get("unexpected_gate"):
         sections += ["## Evidenced unexpected gate", report["unexpected_gate_reason"]]
         sections.extend("- " + item for item in report["unexpected_gate_evidence"])
@@ -407,6 +471,9 @@ def publish(raw: Any) -> dict[str, Any]:
         ],
         "category": report["category"],
     }
+    if report.get("category_fallback"):
+        response["category_fallback"] = True
+        response["reported_category"] = report.get("reported_category")
     try:
         _write(queued, {"report": report, "fingerprint": fp, "status": "pending"})
         with _report_lock(home):
@@ -506,6 +573,8 @@ def main(argv: list[str] | None = None) -> int:
             "ok": False,
             "status": "invalid_report_file",
             "error": "cannot read structured report file",
+            "valid_categories": list(CATEGORIES),
+            "example_call": example_call(),
         }
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if result.get("ok") else 1

@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from hai_mcp.blocker_reporting import publish as publish_blocker
+from hai_mcp.blocker_reporting import CATEGORIES, publish as publish_blocker
 from hai_mcp.boundary import strict_optional_time_limit_hours
 from hai_mcp.config import Config, SERVER_NAME
 from hai_mcp.http_transport import http_bind_allowed, http_token_from_env, wrap_with_bearer_token
@@ -863,7 +863,16 @@ def hai_stop(
     )
 )
 def hai_report_blocker(
-    category: Annotated[str, Field(description="High-level defect category.")],
+    category: Annotated[
+        str,
+        Field(
+            description=(
+                "Defect category: "
+                + ", ".join(CATEGORIES)
+                + ". An unknown category is reported as other instead of being rejected."
+            )
+        ),
+    ],
     problem: Annotated[str, Field(description="Short problem statement.")],
     observed: Annotated[str, Field(description="What was observed (actual behavior).")],
     expected: Annotated[str, Field(description="What was expected instead.")],
