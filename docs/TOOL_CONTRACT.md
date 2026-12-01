@@ -121,3 +121,18 @@ Optional `streamable-http` transport is trusted-localhost or bearer-token gated 
 
 - `hai_authorize_session`: optional `device_id`, `harness_id` (required `device_id` when contract has `project_id`)
 - `hai_close_mission` / `hai_proof`: optional `device_id` (required when contract has `project_id`)
+
+### `harness_id` format
+
+`harness_id` is an **opaque label** of the calling harness, not a HAI-internal ident:
+
+- Accepted shape: `^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}$` (1-128 characters; no
+  surrounding whitespace, no `..`). The first character may be a digit.
+- A **Claude Code session UUID is accepted verbatim** (e.g. `3f9c7e21-4c0b-4f6a-9b7d-2f1c8a5e0d33`).
+  A random UUID starts with a digit in roughly 10 of 16 cases, so the server must not
+  require a leading letter.
+- The lease stores the value **byte-for-byte**, so a client hook can compare
+  `session_lease.harness_id` with its own session id for exact equality. The same
+  value is readable via `hai_get_contract(session_id).harness_id`.
+- Other harnesses may pass labels such as `cursor` or `codex-cli/0.45`.
+- Invalid values fail closed with `error: invalid_args` (no lease is created).

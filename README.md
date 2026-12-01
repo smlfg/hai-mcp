@@ -236,6 +236,10 @@ hai_authorize_session(
 )
 ```
 
+`harness_id` is an opaque harness label and is stored verbatim on the lease. A Claude
+Code session UUID is accepted as-is (it may start with a digit); other harnesses may
+pass labels like `cursor`. See `docs/TOOL_CONTRACT.md`.
+
 ### 3. Check an activity before running it
 
 ```text
