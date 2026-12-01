@@ -49,6 +49,7 @@ EXPECTED_TOOLS = frozenset(
         "hai_drift_check",
         "hai_proof",
         "hai_stop",
+        "hai_report_blocker",
     }
 )
 

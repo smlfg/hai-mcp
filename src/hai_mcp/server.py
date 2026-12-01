@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from typing import Annotated, Any
 
 import anyio
@@ -10,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from hai_mcp.blocker_reporting import publish as publish_blocker
 from hai_mcp.boundary import strict_optional_time_limit_hours
 from hai_mcp.config import Config, SERVER_NAME
 from hai_mcp.http_transport import http_bind_allowed, http_token_from_env, wrap_with_bearer_token
@@ -24,7 +26,24 @@ StrictInt = Annotated[Any, Field(json_schema_extra={"type": "integer"})]
 StrictBool = Annotated[Any, Field(json_schema_extra={"type": "boolean"})]
 StrictNumber = Annotated[Any, Field(json_schema_extra={"type": "number"})]
 
-mcp = FastMCP(SERVER_NAME)
+# The reporting path for genuine HAI-MCP defects. Without it an agent that is
+# blocked by a defect of HAI-MCP itself cannot report the defect and waits for the
+# owner instead.
+BLOCKER_INSTRUCTIONS = (
+    "Wenn ein eigener HAI-MCP-Fehler die Arbeit blockiert, melde ihn selbstständig mit "
+    "hai_report_blocker an smlfg/hai-mcp; keine erneute Einzelfrage. Beschreibe Problem, "
+    "Soll/Ist, blockierte Aktion, Belege und warum HAI verantwortlich ist. Kennzeichne "
+    "die Ursache ehrlich als unbekannt, vermutet oder belegt. Normale Gate-Ablehnungen, "
+    "Owner-Abbruch/Timeout und Lease-Ablauf sind keine Bugs. Geschützte Arbeit bleibt gestoppt. "
+    "Bei Transport closed nutze denselben Publisher ohne MCP über die konfigurierte Python-CLI: "
+    + repr([sys.executable, "-m", "hai_mcp.blocker_reporting", "--report-file", "<structured-report.json>"])
+    + ". Verwende nur minimale nicht vertrauliche Belege, keine Rohlogs, Umgebungsvariablen "
+    "oder Projektinhalte. Publisher-Ausfälle niemals rekursiv melden: pending lokal sichern, "
+    "Status ehrlich nennen und mit der ausgegebenen retry_argv erneut abgleichen. Erst bestätigte "
+    "GitHub-URL und Readback zählen als gemeldet; Reporting umgeht keine Owner-/Lease-Gates."
+)
+
+mcp = FastMCP(SERVER_NAME, instructions=BLOCKER_INSTRUCTIONS)
 
 _cp: ControlPlane | None = None
 
@@ -836,6 +855,77 @@ def hai_stop(
             manual_practice=manual_practice,
         )
     )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
+    )
+)
+def hai_report_blocker(
+    category: Annotated[str, Field(description="High-level defect category.")],
+    problem: Annotated[str, Field(description="Short problem statement.")],
+    observed: Annotated[str, Field(description="What was observed (actual behavior).")],
+    expected: Annotated[str, Field(description="What was expected instead.")],
+    blocked_action: Annotated[str, Field(description="Work action blocked by the defect.")],
+    hai_responsibility: Annotated[
+        str, Field(description="Why HAI-MCP is responsible, not the agent.")
+    ],
+    evidence: Annotated[
+        list[str], Field(description="Minimal non-confidential evidence strings.")
+    ],
+    cause_confidence: Annotated[
+        str, Field(description="Cause confidence: unknown, suspected or confirmed.")
+    ] = "unknown",
+    cause: Annotated[str | None, Field(description="Optional suspected cause.")] = None,
+    cause_evidence: Annotated[
+        list[str] | None, Field(description="Optional cause evidence.")
+    ] = None,
+    agent: Annotated[str | None, Field(description="Reporting agent label.")] = None,
+    session: Annotated[str | None, Field(description="Readable session/chat title.")] = None,
+    error_code: Annotated[str | None, Field(description="HAI error code if known.")] = None,
+    unexpected_gate: Annotated[
+        StrictBool, Field(description="Literal true if a normal gate mis-fired.")
+    ] = False,
+    unexpected_gate_reason: Annotated[
+        str | None, Field(description="Why the gate was unexpected.")
+    ] = None,
+    unexpected_gate_evidence: Annotated[
+        list[str] | None, Field(description="Evidence the gate was unexpected.")
+    ] = None,
+) -> str:
+    """Report a genuine blocking HAI defect to the fixed smlfg/hai-mcp repository.
+
+    Use this when HAI-MCP itself blocks protected work with a defect, not with a
+    normal gate denial or an expired lease. Expected gates are skipped. Submit
+    minimal non-confidential evidence, never raw logs, environment or project
+    content. No lease or control plane is required. A rejected report names the
+    valid categories and shows an example call; an unknown category is reported
+    as other instead of being dropped. Pending is not success: retry the
+    returned CLI command. Do not recursively report publisher failures.
+    """
+    report: dict[str, Any] = {
+        "category": category,
+        "problem": problem,
+        "observed": observed,
+        "expected": expected,
+        "blocked_action": blocked_action,
+        "hai_responsibility": hai_responsibility,
+        "evidence": evidence,
+        "cause_confidence": cause_confidence,
+        "unexpected_gate": unexpected_gate,
+    }
+    optional = {
+        "cause": cause,
+        "cause_evidence": cause_evidence,
+        "agent": agent,
+        "session": session,
+        "error_code": error_code,
+        "unexpected_gate_reason": unexpected_gate_reason,
+        "unexpected_gate_evidence": unexpected_gate_evidence,
+    }
+    report.update({key: value for key, value in optional.items() if value is not None})
+    return _json(publish_blocker(report))
 
 
 def main(argv: list[str] | None = None) -> None:
