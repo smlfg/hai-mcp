@@ -57,7 +57,7 @@ human. Concretely, an MCP control-plane:
 | Concern | What HAI-MCP exposes for it |
 |---|---|
 | **Mission contract** | `hai_open_mission`, `hai_get_contract`, `hai_recontract` |
-| **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned |
+| **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned; `hai_release_session` — end only your own lease |
 | **Activity classification** | `hai_check_activity` / `hai_drift_check` — on-contract vs. off-contract |
 | **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes |
 | **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` |
@@ -73,7 +73,7 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 
 ## Features
 
-- **One state engine, 23 tools** — three surfaces (legacy control plane,
+- **One state engine, 25 tools** — three surfaces (legacy control plane,
   mission lifecycle, daily-loop wrappers) sharing one hardened core.
 - **Strict fail-closed boundary** — inputs are typed and rejected, not
   coerced. A `String "2"` is refused for an `Integer` field; the server
@@ -104,7 +104,7 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
   bearer-token binding (loopback only by default).
 - **Checkpoint & recover** — `hai_checkpoint` snapshots context; `hai_recover`
   returns the smallest recovery next action.
-- **203 tests green** — the engine is covered; the slice remains open
+- **225 tests green** — the engine is covered; the slice remains open
   for the learning-budget and owner-instrument follow-ups.
 
 ---
@@ -338,7 +338,8 @@ HAI-MCP is intentionally narrow. **It does not:**
 - **Forward compatibility for major MCP bumps.** The server pins
   `mcp>=1.9.0,<2`; a v2 of MCP will require a separate migration slice.
 - **No revocation list / no kill-switch API.** Lease invalidation happens
-  via recontract, mission close, or `hai_stop`; there is no out-of-band
+  via recontract, mission close, `hai_stop` (whole mission), or
+  `hai_release_session` (one own lease); there is no out-of-band
   *"revoke everything right now"* tool.
 - **No automatic recovery from a corrupted `HAI_HOME`.** If the global
   state directory is corrupted, the server fails closed — by design, but
@@ -357,7 +358,7 @@ uv run pytest                       # full suite
 uv run python scripts/stdio_smoke.py  # stdio round-trip smoke
 ```
 
-The repo carries **203 green tests** as of the Touch ID owner-channel slice. CI status
+The repo carries **225 green tests** as of the session-scoped lease release. CI status
 lives on the GitHub Actions page of the repository.
 
 ---

@@ -24,6 +24,7 @@
 | `hai_open_mission` | mission + contract v1 | valid finite contract; no second active mission. Orphaned active mission (no valid lease): `supersede_orphan=true` + reason abandons it under the **owner gate**, then opens |
 | `hai_bind_project` | mount table | **owner_ack=true + reason** |
 | `hai_authorize_session` | session lease | active mission; current contract version; capacity |
+| `hai_release_session` | own session lease only (status → released) + audit event | none (only the named lease; mission and other leases stay untouched) |
 | `hai_get_contract` | no | valid non-expired session lease |
 | `hai_check_activity` | audit only | valid session lease |
 | `hai_park_item` | parking record | rationale required; no execution right |
@@ -55,6 +56,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 | `hai_open_mission` | no | no | no |
 | `hai_bind_project` | no | no | yes |
 | `hai_authorize_session` | no | no | no |
+| `hai_release_session` | no | yes | yes |
 | `hai_get_contract` | yes | no | yes |
 | `hai_check_activity` | no | no | no |
 | `hai_park_item` | no | no | no |
@@ -120,4 +122,5 @@ Optional `streamable-http` transport is trusted-localhost or bearer-token gated 
 ## Session / close device fields
 
 - `hai_authorize_session`: optional `device_id`, `harness_id` (required `device_id` when contract has `project_id`)
+- `hai_release_session`: ends exactly one lease (the `session_id` passed in). The mission stays active, every other lease keeps running, and no day-stop record is written; the mission-wide day stop stays `hai_stop`
 - `hai_close_mission` / `hai_proof`: optional `device_id` (required when contract has `project_id`)
