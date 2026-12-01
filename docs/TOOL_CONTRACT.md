@@ -35,6 +35,7 @@
 | `hai_drift_check` | audit only | thin wrapper over `hai_check_activity`; valid session lease |
 | `hai_proof` | terminal mission state (completed) | thin wrapper over `hai_close_mission`; verified evidence per criterion |
 | `hai_stop` | day-stop record + lease invalidation | none (does not close missions) |
+| `hai_report_blocker` | one sanitized GitHub issue in `smlfg/hai-mcp` | none (no lease, no owner gate); only a validated report is published, expected gates are skipped |
 
 ## Tool annotations
 
@@ -66,6 +67,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 | `hai_drift_check` | no | no | no |
 | `hai_proof` | no | yes | no |
 | `hai_stop` | no | yes | no |
+| `hai_report_blocker` | no | no | no |
 
 ## Owner gate
 
@@ -112,6 +114,30 @@ Structured JSON in tool result with `ok: false` and `error` code:
 - `owner_denied` (Touch ID was cancelled, timed out, or attested a different change; gate stays closed)
 
 `owner_gate_required` carries `detail`: `malformed_owner_code`, `invalid_owner_code`, `no_pending_challenge`; or `status: pending_owner_code` / `owner_approved` with the `challenge_id`. `owner_denied` carries `detail`: `user_cancel`, `timeout`, `auth_failed`, `fingerprint_mismatch`, `reason_mismatch`. See `docs/OWNER_GATE.md`.
+
+## Blocker reporting
+
+`hai_report_blocker` reports a genuine defect of HAI-MCP itself to the fixed
+repository `smlfg/hai-mcp`. It needs neither a lease nor the control plane, and
+it never bypasses an owner or lease gate: it only reports.
+
+- **Categories (closed vocabulary):** `contract_violation`, `expected_gate`,
+  `other`, `server_error`, `transport_error`, `unexpected_behavior`.
+- **Unknown category:** the report is **not** rejected. The category falls back
+  to `other`, the original value is kept as `reported_category`, and the
+  issue body names both. A rejected report is exactly the case in which the
+  reporting path is needed most.
+- **Rejected report (`status: invalid_report`):** the result names the valid
+  categories in `valid_categories` and in the `error` text, and carries a
+  valid `example_call` that the caller can send as-is.
+- **Expected gates are skipped:** `expected_gate` and the documented gate
+  error codes return `status: skipped_expected_gate` instead of an issue.
+- **Only minimal, sanitized evidence:** secrets, tokens, local paths, mail
+  addresses and identities are redacted before the report is published.
+- **Pending is not success:** the pending report is stored locally and the
+  result names the `retry_argv` of the CLI publisher
+  (`python -m hai_mcp.blocker_reporting --report-file <file>`), which works
+  without an MCP connection.
 
 ## Transport note
 

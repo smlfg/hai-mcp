@@ -64,10 +64,16 @@ human. Concretely, an MCP control-plane:
 | **Evidence & closure** | `hai_proof`, `hai_close_mission`, `hai_stop` |
 | **Inbox & intake** | `hai_intake`, `hai_distill`, `hai_park`, `hai_park_item` |
 | **Recovery** | `hai_checkpoint`, `hai_recover` |
+| **Defect reporting** | `hai_report_blocker` — one sanitized issue in `smlfg/hai-mcp` |
 
 HAI-MCP is deliberately **not** an agent runtime. It never calls an LLM,
 never runs shell, never pushes to git, and never deletes files. It is the
 judge — agents call it to ask *"may I?"* and to record *"I did"*.
+
+The one outward-facing action is `hai_report_blocker`: a validated and sanitized
+defect report of HAI-MCP itself becomes a single issue in the fixed repository
+`smlfg/hai-mcp`. It never writes into the project and never skips an owner or
+lease gate.
 
 ---
 
