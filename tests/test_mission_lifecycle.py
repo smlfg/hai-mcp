@@ -206,6 +206,137 @@ def test_expired_lease_cannot_get_contract(plane: ControlPlane, project: Path) -
     assert got["required_action"] == "pause"
 
 
+# --- session-scoped lease release (own lease only, mission untouched) ---
+
+
+def _open_parallel(plane: ControlPlane, project: Path) -> dict:
+    """Same contract as _open, but with room for two concurrent sessions."""
+    c = _valid_contract(project)
+    c["constraints"]["max_parallel_sessions"] = 2
+    return plane.open_mission(
+        objective=c["objective"],
+        artifact=c["artifact"],
+        done_criteria=c["done_criteria"],
+        non_goals=c["non_goals"],
+        constraints=c["constraints"],
+        owner=c["owner"],
+    )
+
+
+def _authorize(plane: ControlPlane, opened: dict, identity: str) -> dict:
+    return plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity=identity,
+        role="builder",
+        contribution=f"work of {identity}",
+        expected_result="done",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+    )
+
+
+def test_release_session_ends_only_own_lease(plane: ControlPlane, project: Path) -> None:
+    opened = _open_parallel(plane, project)
+    first = _authorize(plane, opened, "pane-1")
+    second = _authorize(plane, opened, "pane-2")
+    assert first["ok"] is True
+    assert second["ok"] is True
+
+    r = plane.release_session(first["session_id"], reason="pane done")
+    assert r["ok"] is True
+    assert r["status"] == "released"
+    assert r["released"] is True
+    assert r["session_id"] == first["session_id"]
+    assert r["mission_id"] == opened["mission_id"]
+
+    # the released lease can no longer act
+    gone = plane.get_contract(first["session_id"])
+    assert gone["ok"] is False
+    assert gone["error"] == "lease_revoked"
+
+    # the other pane keeps its lease
+    kept = plane.get_contract(second["session_id"])
+    assert kept["ok"] is True
+    assert kept["mission_id"] == opened["mission_id"]
+
+    # the mission is untouched: still active, not closed, no day-stop record
+    assert plane.mission.load_mission_meta(opened["mission_id"])["status"] == "active"
+    assert plane.mission.load_active_pointer()["status"] == "active"
+    assert list(plane.stop_dir.glob("*.json")) == []
+
+
+def test_release_session_frees_capacity_for_the_next_session(plane: ControlPlane, project: Path) -> None:
+    """One pane gives its lease back so the next pane can start (issue #25)."""
+    opened = _open(plane, project)  # max_parallel_sessions == 1
+    first = _authorize(plane, opened, "pane-1")
+    blocked = _authorize(plane, opened, "pane-2")
+    assert blocked["ok"] is False
+    assert blocked["error"] == "parallel_session_denied"
+
+    assert plane.release_session(first["session_id"])["ok"] is True
+    second = _authorize(plane, opened, "pane-2")
+    assert second["ok"] is True
+
+
+def test_release_session_is_idempotent(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    auth = _authorize(plane, opened, "pane-1")
+    before = set(plane.mission.list_audit_ids())
+
+    first = plane.release_session(auth["session_id"])
+    assert first["ok"] is True
+    after_first = set(plane.mission.list_audit_ids())
+    assert after_first - before
+
+    second = plane.release_session(auth["session_id"])
+    assert second["ok"] is True
+    assert second["status"] == "released"
+    assert second["released"] is False
+    # repeating the call leaves the same state: no second audit event
+    assert set(plane.mission.list_audit_ids()) == after_first
+
+
+def test_release_session_writes_audit_event(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    auth = _authorize(plane, opened, "pane-1")
+    before = set(plane.mission.list_audit_ids())
+
+    r = plane.release_session(auth["session_id"], reason="pane finished")
+    assert r["ok"] is True
+    new_events = set(plane.mission.list_audit_ids()) - before
+    assert new_events
+    payload = json.loads(
+        (plane.mission.audit_dir / f"{sorted(new_events)[-1]}.json").read_text(encoding="utf-8")
+    )
+    assert payload["event_type"] == "session_released"
+    assert payload["session_id"] == auth["session_id"]
+    assert payload["reason"] == "pane finished"
+
+
+def test_release_session_rejects_unknown_and_malformed_ids(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    auth = _authorize(plane, opened, "pane-1")
+
+    malformed = plane.release_session("../escape")
+    assert malformed["ok"] is False
+    assert malformed["error"] == "invalid_args"
+
+    unknown = plane.release_session("S-20260101T000000-abcdef12")
+    assert unknown["ok"] is False
+    assert unknown["error"] == "invalid_args"
+
+    # the real lease is untouched by the failed calls
+    assert plane.get_contract(auth["session_id"])["ok"] is True
+
+
+def test_release_session_tool_is_registered() -> None:
+    from hai_mcp.server import mcp
+
+    names = {tool.name for tool in mcp._tool_manager.list_tools()}
+    assert "hai_release_session" in names
+
+
 def test_check_activity_in_scope(plane: ControlPlane, project: Path) -> None:
     opened = _open(plane, project)
     auth = plane.authorize_session(
