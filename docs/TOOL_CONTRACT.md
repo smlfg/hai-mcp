@@ -36,6 +36,8 @@
 | `hai_proof` | terminal mission state (completed) | thin wrapper over `hai_close_mission`; verified evidence per criterion |
 | `hai_stop` | day-stop record + lease invalidation | none (does not close missions) |
 
+`hai_recontract` changes only the five contract fields `objective`, `artifact`, `done_criteria`, `non_goals`, `constraints`; `mission_id`, contract version/hash, status and the recontract metadata stay system-managed. Inside `constraints`, `project_path` may be repointed at an existing directory (renamed project folder) but never cleared; with `project_id` the device mount path lives in the project store and is changed with `hai_bind_project`.
+
 ## Tool annotations
 
 Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `idempotent` means that repeating the same call leaves the same state.

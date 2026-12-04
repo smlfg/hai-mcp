@@ -544,9 +544,11 @@ def hai_recontract(
     """Apply a visible field-level contract diff and revoke all leases, under the owner gate.
 
     Use this when the contract itself must change; use hai_get_contract instead to read it, or
-    hai_close_mission to end the mission instead. The nonce gate returns the diff on the first
-    call, then takes an owner_code; legacy mode uses owner_ack=true. Destructive because it
-    replaces contract state and revokes leases; returns JSON with ok or error.
+    hai_close_mission to end the mission instead. Set changes.constraints.project_path to repoint
+    a renamed project folder; with a project_id use hai_bind_project instead. The nonce gate
+    returns the diff on the first call, then takes an owner_code; legacy mode uses owner_ack=true.
+    Destructive because it replaces contract state and revokes leases; returns JSON with ok or
+    error.
     """
     return _json(
         get_control_plane().recontract(
