@@ -30,7 +30,12 @@ def resolve_project_path(project_path: str | None) -> Path | None:
 
 
 def require_project_path(project_path: str | None) -> Path:
-    path = resolve_project_path(project_path)
+    raw = str(project_path) if project_path is not None else ""
+    if not raw.strip():
+        raise PathError("invalid_args", "project_path is required")
+    if "\x00" in raw:
+        raise PathError("invalid_args", "project_path contains a null byte", path=raw)
+    path = resolve_project_path(raw)
     if path is None:
         raise PathError("invalid_args", "project_path is required")
     if not path.exists():

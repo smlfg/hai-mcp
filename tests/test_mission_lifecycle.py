@@ -987,6 +987,24 @@ def test_recontract_rejects_non_object_constraints(plane: ControlPlane, project:
     assert plane.mission.load_contract(opened["mission_id"], 2) is None
 
 
+def test_recontract_null_byte_project_path_is_structured_not_raised(plane: ControlPlane, project: Path) -> None:
+    """A malformed project_path must fail closed instead of raising (issue #22)."""
+    opened = _open(plane, project)
+    new_constraints = dict(opened["contract"]["constraints"])
+    new_constraints["project_path"] = "bad\x00path"
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="null byte",
+        changes={"constraints": new_constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert any("null byte" in issue for issue in r["issues"])
+    assert plane.mission.load_contract(opened["mission_id"], 2) is None
+
+
 def test_close_requires_outcome_summary(plane: ControlPlane, project: Path) -> None:
     opened = _open(plane, project)
     ev1 = project / "tests" / "proof1.txt"
