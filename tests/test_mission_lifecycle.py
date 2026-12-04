@@ -859,6 +859,134 @@ def test_recontract_preserves_owner(plane: ControlPlane, project: Path) -> None:
     assert "docs/" in r["contract"]["constraints"]["allowed_paths"]
 
 
+def test_recontract_repoints_project_path_after_folder_rename(plane: ControlPlane, project: Path) -> None:
+    """A renamed project folder must be recoverable via hai_recontract (issue #22)."""
+    opened = _open(plane, project)
+    renamed = project.parent / "proj_renamed"
+    project.rename(renamed)
+    new_constraints = dict(opened["contract"]["constraints"])
+    new_constraints["project_path"] = str(renamed)
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="project folder was renamed",
+        changes={"constraints": new_constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is True
+    assert r["contract_version"] == 2
+    assert r["contract"]["constraints"]["project_path"] == str(renamed)
+    diff = next(d for d in r["diff"] if d["field"] == "constraints")
+    assert diff["old"]["project_path"] == str(project)
+    assert diff["new"]["project_path"] == str(renamed)
+
+
+def test_recontract_repoints_project_path_keeps_mission_runnable(plane: ControlPlane, project: Path) -> None:
+    """After the recontract the mission continues on the new project root (issue #22)."""
+    opened = _open(plane, project)
+    renamed = project.parent / "proj_renamed"
+    project.rename(renamed)
+    new_constraints = dict(opened["contract"]["constraints"])
+    new_constraints["project_path"] = str(renamed)
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="project folder was renamed",
+        changes={"constraints": new_constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is True
+    auth = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=r["contract_version"],
+        agent_identity="composer",
+        role="builder",
+        contribution="tests",
+        expected_result="green",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+    )
+    assert auth["ok"] is True
+    activity = plane.check_activity(
+        session_id=auth["session_id"],
+        activity_step="add lifecycle test cases",
+        criterion_id="dc-1",
+        affected_paths=[str(renamed / "tests" / "test_mission_lifecycle.py")],
+    )
+    assert activity["classification"] == "in_scope"
+    assert activity["required_action"] == "continue"
+
+
+def test_recontract_reports_requested_project_path_not_the_old_one(plane: ControlPlane, project: Path) -> None:
+    """A rejected candidate must name the requested path, not the stale one (issue #22)."""
+    opened = _open(plane, project)
+    missing = project.parent / "does_not_exist"
+    new_constraints = dict(opened["contract"]["constraints"])
+    new_constraints["project_path"] = str(missing)
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="point at the new folder",
+        changes={"constraints": new_constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert any(str(missing) in issue for issue in r["issues"])
+    assert not any(str(project) in issue for issue in r["issues"])
+    # no new contract version on rejection
+    assert plane.mission.load_contract(opened["mission_id"], 2) is None
+
+
+def test_recontract_rejects_clearing_project_path(plane: ControlPlane, project: Path) -> None:
+    """The project root may be repointed but never dropped (issue #22)."""
+    opened = _open(plane, project)
+    new_constraints = dict(opened["contract"]["constraints"])
+    new_constraints["project_path"] = None
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="drop the root",
+        changes={"constraints": new_constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert "cannot be cleared" in r["message"]
+    assert plane.mission.load_contract(opened["mission_id"], 2) is None
+
+
+def test_recontract_top_level_project_path_points_to_constraints(plane: ControlPlane, project: Path) -> None:
+    """A top-level project_path must name the supported way (issue #22)."""
+    opened = _open(plane, project)
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="wrong level",
+        changes={"project_path": str(project)},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert "changes.constraints.project_path" in r["message"]
+
+
+def test_recontract_rejects_non_object_constraints(plane: ControlPlane, project: Path) -> None:
+    """Malformed constraints must fail closed instead of raising."""
+    opened = _open(plane, project)
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="garbage",
+        changes={"constraints": "not-an-object"},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert "constraints must be an object" in r["message"]
+    assert plane.mission.load_contract(opened["mission_id"], 2) is None
+
+
 def test_close_requires_outcome_summary(plane: ControlPlane, project: Path) -> None:
     opened = _open(plane, project)
     ev1 = project / "tests" / "proof1.txt"

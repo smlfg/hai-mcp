@@ -34,6 +34,10 @@ VAGUE_OBJECTIVE_PATTERNS = (
     re.compile(r"^\s*misc(?:ellaneous)?\s*$", re.I),
 )
 RECONTRACT_MUTABLE_FIELDS = frozenset({"objective", "artifact", "done_criteria", "non_goals", "constraints"})
+# Constraint fields that may be changed via changes.constraints.* on a recontract.
+RECONTRACT_MUTABLE_CONSTRAINT_FIELDS = frozenset(
+    {"project_path", "allowed_paths", "capabilities", "max_parallel_sessions", "time_limit_hours"}
+)
 RECONTRACT_SYSTEM_FIELDS = frozenset(
     {
         "mission_id",
@@ -1291,10 +1295,15 @@ class MissionEngine:
                     "message": f"system-managed field cannot be changed via recontract: {key}",
                 }
             if key not in RECONTRACT_MUTABLE_FIELDS:
+                hint = ""
+                if key in RECONTRACT_MUTABLE_CONSTRAINT_FIELDS:
+                    hint = f" (change it via changes.constraints.{key})"
+                elif key == "project_id":
+                    hint = " (project_id cannot be changed via recontract)"
                 return None, {
                     "ok": False,
                     "error": "invalid_args",
-                    "message": f"unknown recontract field: {key}",
+                    "message": f"unknown recontract field: {key}{hint}",
                 }
 
         candidate = copy.deepcopy(old_contract)
@@ -1305,20 +1314,48 @@ class MissionEngine:
         old_owner = old_contract.get("constraints", {}).get("owner")
         old_project_id = old_contract.get("constraints", {}).get("project_id")
         old_project_path = old_contract.get("constraints", {}).get("project_path")
-        if "constraints" in changes:
-            new_constraints = changes.get("constraints")
-            if isinstance(new_constraints, dict) and "project_id" in new_constraints:
-                if new_constraints.get("project_id") != old_project_id:
+        requested_constraints = changes.get("constraints")
+        if requested_constraints is not None and not isinstance(requested_constraints, dict):
+            return None, {
+                "ok": False,
+                "error": "invalid_args",
+                "message": "constraints must be an object",
+            }
+        if isinstance(requested_constraints, dict):
+            if "project_id" in requested_constraints and requested_constraints.get("project_id") != old_project_id:
+                return None, {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": "project_id cannot be changed via recontract",
+                }
+            if "project_path" in requested_constraints:
+                raw_path = requested_constraints.get("project_path")
+                has_path = raw_path is not None and bool(str(raw_path).strip())
+                if old_project_id:
+                    if has_path:
+                        return None, {
+                            "ok": False,
+                            "error": "invalid_args",
+                            "message": (
+                                "project_path cannot be changed via recontract while project_id is set; "
+                                "use hai_bind_project to re-bind the device mount"
+                            ),
+                        }
+                elif not has_path and old_project_path:
                     return None, {
                         "ok": False,
                         "error": "invalid_args",
-                        "message": "project_id cannot be changed via recontract",
+                        "message": "project_path cannot be cleared via recontract",
                     }
         candidate_constraints = dict(candidate.get("constraints") or {})
         candidate_constraints["owner"] = old_owner
         candidate_constraints["project_id"] = old_project_id
         if old_project_id:
             candidate_constraints["project_path"] = None
+        elif isinstance(requested_constraints, dict) and "project_path" in requested_constraints:
+            # The project folder was renamed: validate the requested path (must exist) below.
+            raw_path = requested_constraints.get("project_path")
+            candidate_constraints["project_path"] = str(raw_path).strip() if raw_path is not None else None
         else:
             candidate_constraints["project_path"] = old_project_path
         candidate["constraints"] = candidate_constraints

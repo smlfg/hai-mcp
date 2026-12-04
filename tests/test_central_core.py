@@ -440,6 +440,25 @@ def test_recontract_preserves_project_id(plane: ControlPlane, macbook_root: Path
     assert r["contract_hash"] != before_hash
 
 
+def test_recontract_project_path_change_with_project_id_points_to_bind_project(
+    plane: ControlPlane, macbook_root: Path
+) -> None:
+    """With project_id the mount path lives in the project store, not the contract (issue #22)."""
+    opened = _open_project_id(plane, macbook_root)
+    constraints = dict(opened["contract"]["constraints"])
+    constraints["project_path"] = str(macbook_root.parent / "macbook_proj_renamed")
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="project folder was renamed",
+        changes={"constraints": constraints},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert "hai_bind_project" in r["message"]
+
+
 def test_health_kernel_fields(plane: ControlPlane) -> None:
     h = plane.health()
     assert h["kernel"] == "contract_kernel"
