@@ -47,6 +47,9 @@ RECONTRACT_SYSTEM_FIELDS = frozenset(
     }
 )
 VALID_RECONTRACT_MODES = frozenset({"normal", "blocker", "break_glass"})
+# The fields one open_mission request consists of. A supersede request is split by the
+# owner gate into two calls; these are the fields that must survive that split.
+SUPERSEDE_PAYLOAD_FIELDS = ("objective", "artifact", "done_criteria", "non_goals", "constraints", "owner")
 
 
 def _utc_now() -> str:
@@ -93,6 +96,45 @@ def _normalize_criteria(raw: list[Any] | None) -> tuple[list[dict[str, Any]], li
     if not out:
         issues.append("done_criteria must contain at least one criterion")
     return out, issues
+
+
+def _payload_field_omitted(value: Any) -> bool:
+    """True when a caller left a request field out (None, blank string, empty list/dict)."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, dict)):
+        return not value
+    return False
+
+
+def _merge_supersede_payload(
+    stored: dict[str, Any], current: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Fill the fields the caller left out from the already validated request.
+
+    The owner gate turns one open_mission request into two calls (request -> owner code
+    -> apply). The follow-up call may only carry the owner code; every field it omits
+    (constraints.project_path above all) comes from the stored request instead of being
+    silently dropped from the canonical contract.
+    """
+    merged: dict[str, Any] = {}
+    restored: list[str] = []
+    for field in SUPERSEDE_PAYLOAD_FIELDS:
+        new = current.get(field)
+        old = stored.get(field)
+        if _payload_field_omitted(new):
+            if old is not None:
+                merged[field] = copy.deepcopy(old)
+                restored.append(field)
+            else:
+                merged[field] = new
+        else:
+            merged[field] = new
+    for key, value in current.items():
+        merged.setdefault(key, value)
+    return merged, restored
 
 
 @dataclass
@@ -564,6 +606,70 @@ class MissionEngine:
             "last_activity_at": max(stamps),
         }
 
+    # ----- pending supersede requests ------------------------------------------
+    # The owner gate splits one open_mission request into two calls. The validated
+    # payload of the first call is remembered here (on disk, so the owner code may be
+    # relayed in a later process) and reused when the request is finally applied.
+
+    @property
+    def pending_supersede_dir(self) -> Path:
+        return self.cfg.hai_home / "core" / "pending_supersedes"
+
+    def _pending_supersede_path(self, mission_id: str) -> Path:
+        ok, _ = validate_mission_id(mission_id)
+        if not ok:
+            raise ValueError("invalid mission id")
+        return self.pending_supersede_dir / f"{mission_id}.json"
+
+    def _save_pending_supersede(
+        self,
+        mission_id: str,
+        contract_version: int,
+        payload: dict[str, Any],
+        *,
+        expires_at: str | None = None,
+    ) -> None:
+        path = self._pending_supersede_path(mission_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        window = int(self.cfg.owner_code_ttl_seconds)
+        write_json(
+            path,
+            {
+                "version": 1,
+                "superseded_mission_id": mission_id,
+                "contract_version": int(contract_version),
+                "created_at": _utc_now(),
+                "expires_at": expires_at
+                or time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + window)
+                ),
+                "payload": payload,
+            },
+        )
+
+    def _load_pending_supersede(self, mission_id: str, contract_version: int) -> dict[str, Any] | None:
+        record = read_json(self._pending_supersede_path(mission_id), None)
+        if not isinstance(record, dict):
+            return None
+        if str(record.get("superseded_mission_id") or "") != mission_id:
+            return None
+        if int(record.get("contract_version") or 0) != int(contract_version):
+            self._clear_pending_supersede(mission_id)  # the orphan changed underneath: stale
+            return None
+        expires_at = str(record.get("expires_at") or "")
+        if expires_at and expires_at <= _utc_now():
+            self._clear_pending_supersede(mission_id)  # the owner window is over: stale
+            return None
+        if not isinstance(record.get("payload"), dict):
+            return None
+        return record
+
+    def _clear_pending_supersede(self, mission_id: str) -> None:
+        try:
+            self._pending_supersede_path(mission_id).unlink()
+        except (OSError, ValueError):
+            pass
+
     def _supersede_orphan(
         self,
         orphan: dict[str, Any],
@@ -586,6 +692,29 @@ class MissionEngine:
                 "message": "supersede_reason is required to supersede an orphaned mission",
                 "orphan": orphan,
             }
+        orphan_id = str(orphan["mission_id"])
+        orphan_version = int(orphan["contract_version"])
+        request: dict[str, Any] = {
+            "objective": objective,
+            "artifact": artifact,
+            "done_criteria": done_criteria,
+            "non_goals": non_goals,
+            "constraints": constraints,
+            "owner": owner,
+        }
+        # The owner gate splits one request into two calls (request -> owner code -> apply).
+        # The payload validated in the first call is remembered, so a follow-up that only
+        # carries the owner code cannot lose the submitted constraints.project_path.
+        restored: list[str] = []
+        pending = self._load_pending_supersede(orphan_id, orphan_version)
+        if pending is not None:
+            request, restored = _merge_supersede_payload(pending["payload"], request)
+        objective = request["objective"]
+        artifact = request["artifact"]
+        done_criteria = request["done_criteria"]
+        non_goals = request["non_goals"]
+        constraints = request["constraints"]
+        owner = request["owner"]
         # Validate the new payload first: never abandon the orphan for a mission that cannot open.
         _, issues, validation = self._validate_open_payload(
             objective, artifact, done_criteria, non_goals, constraints, owner,
@@ -601,8 +730,8 @@ class MissionEngine:
                 "message": "new mission payload needs review; orphan was not superseded",
             }
         closed = self.close_mission(
-            mission_id=orphan["mission_id"],
-            contract_version=orphan["contract_version"],
+            mission_id=orphan_id,
+            contract_version=orphan_version,
             evidence=None,
             outcome_summary=f"orphaned (no valid session lease); superseded: {reason}",
             closure="abandoned",
@@ -612,6 +741,16 @@ class MissionEngine:
         )
         if not closed.get("ok"):
             closed["orphan"] = orphan
+            if closed.get("error") == "owner_gate_required":
+                # The owner has not approved yet: remember the validated payload so the
+                # approved follow-up opens exactly this request.
+                self._save_pending_supersede(
+                    orphan_id,
+                    orphan_version,
+                    request,
+                    expires_at=str(closed.get("expires_at") or "") or None,
+                )
+                closed["supersede_request_saved"] = True
             return closed
         opened = self.open_mission(
             objective=objective,
@@ -621,16 +760,19 @@ class MissionEngine:
             constraints=constraints,
             owner=owner,
         )
-        opened["superseded_mission_id"] = orphan["mission_id"]
+        opened["superseded_mission_id"] = orphan_id
         opened["superseded_audit_event_id"] = closed.get("audit_event_id")
+        opened["supersede_payload_restored"] = restored
         if opened.get("ok"):
+            self._clear_pending_supersede(orphan_id)
             self.append_audit(
                 "mission_superseded",
                 {
                     "mission_id": opened["mission_id"],
-                    "superseded_mission_id": orphan["mission_id"],
+                    "superseded_mission_id": orphan_id,
                     "abandon_audit_event_id": closed.get("audit_event_id"),
                     "reason": reason,
+                    "payload_restored": restored,
                 },
             )
         return opened

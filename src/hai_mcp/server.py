@@ -315,7 +315,10 @@ def hai_open_mission(
     Use this when you need the full contract surface; use hai_mission_start for the thin
     fast-start wrapper, or hai_proof / hai_close_mission to finish the mission. An orphaned
     active mission can be superseded with supersede_orphan=true and a reason under the owner
-    gate. Purely additive when no mission is active; returns JSON with ok or error.
+    gate. That gate splits the request into two calls: the validated request is remembered, so
+    the follow-up with owner_code may leave out fields it already sent (constraints.project_path
+    stays in the contract). Purely additive when no mission is active; returns JSON with ok or
+    error.
     """
     return _json(
         get_control_plane().open_mission(
