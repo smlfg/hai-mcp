@@ -11,6 +11,10 @@ from typing import Any
 from hai_mcp.boundary import strict_int
 from hai_mcp.build_info import describe_build
 from hai_mcp.capacity_window import (
+    DEFAULT_MAX_ACTIVE_LANES,
+    MAX_CAPACITY,
+    MIN_CAPACITY,
+    CapacityRegistry,
     canonical_path,
     capacity_window,
     window_lane_limit,
@@ -583,6 +587,90 @@ class ControlPlane:
             owner_ack=owner_ack,
             reason=reason,
         )
+
+    def register_capacity_project(
+        self,
+        project_path: str,
+        max_active_lanes: Any = None,
+        reason: str | None = None,
+        owner_code: Any = None,
+        owner_ack: Any = False,
+    ) -> dict[str, Any]:
+        """Register a project for capacity windows under the owner gate.
+
+        The registry replaces a hardcoded project list: a new project needs an
+        owner approval (Touch ID or a one-time code), not a source change and
+        not an MCP restart.
+        """
+        reason_text = str(reason or "").strip()
+        lanes = max_active_lanes if max_active_lanes is not None else DEFAULT_MAX_ACTIVE_LANES
+        lanes, lane_err = strict_int(lanes, "max_active_lanes", min_value=MIN_CAPACITY)
+        if lane_err:
+            return lane_err
+        assert lanes is not None
+        if lanes > MAX_CAPACITY:
+            return {
+                "ok": False,
+                "error": "invalid_args",
+                "message": f"max_active_lanes must be <= {MAX_CAPACITY}",
+            }
+        try:
+            project = require_project_path(project_path)
+        except PathError as exc:
+            return {"ok": False, "error": exc.code, "message": exc.message}
+
+        if self.cfg.owner_gate == "ack_legacy":
+            if owner_ack is not True:
+                return {
+                    "ok": False,
+                    "error": "owner_gate_required",
+                    "gate": "ack_legacy",
+                    "message": (
+                        "hai_register_capacity_project requires owner_ack=true "
+                        "(literal boolean) and a reason"
+                    ),
+                }
+            if not reason_text:
+                return {
+                    "ok": False,
+                    "error": "owner_gate_required",
+                    "gate": "ack_legacy",
+                    "message": "reason is required when registering a project for capacity windows",
+                }
+            approval: dict[str, Any] = {"gate": "ack_legacy", "reason": reason_text}
+        else:
+            passed, gate_result = self.mission.owner_gate.require(
+                action="register_capacity_project",
+                subject={"project_path": str(project), "max_active_lanes": lanes},
+                summary=f"Register {project.name} for capacity windows",
+                preview={
+                    "project_path": str(project),
+                    "max_active_lanes": lanes,
+                    "reason": reason_text[:200],
+                },
+                owner_code=owner_code,
+            )
+            if not passed:
+                return gate_result
+            approval = gate_result
+            if not reason_text:
+                reason_text = f"owner approved the capacity registration ({approval.get('challenge_id')})"
+
+        registry = CapacityRegistry(self.cfg.hai_home)
+        record = registry.register(
+            str(project),
+            max_active_lanes=lanes,
+            reason=reason_text,
+            approval=approval,
+        )
+        return {
+            "ok": True,
+            "project_path": record["path"],
+            "max_active_lanes": record["max_active_lanes"],
+            "registered_projects": registry.paths(),
+            "owner_gate": approval,
+            "capacity_window": capacity_window(self.cfg.hai_home),
+        }
 
     def get_contract(self, session_id: str) -> dict[str, Any]:
         return self.mission.get_contract(session_id)
