@@ -10,6 +10,7 @@ from typing import Any
 
 from hai_mcp.boundary import strict_int
 from hai_mcp.build_info import describe_build
+from hai_mcp.capacity_window import capacity_window
 from hai_mcp.config import Config, ensure_hai_home
 from hai_mcp.ids import validate_intake_id
 from hai_mcp.locking import mission_state_lock
@@ -97,6 +98,7 @@ class ControlPlane:
             "authenticated_owner": False,
             "semantic_verification": False,
             "projects": ProjectStore(home).list_projects(),
+            "capacity_window": capacity_window(home),
             "owner_gate": self.mission.owner_gate.describe(),
             "build": describe_build(),
         }
@@ -471,7 +473,7 @@ class ControlPlane:
         owner_ack: Any = False,
         owner_code: Any = None,
     ) -> dict[str, Any]:
-        return self.mission.open_mission(
+        result = self.mission.open_mission(
             objective=objective,
             artifact=artifact,
             done_criteria=done_criteria,
@@ -483,6 +485,11 @@ class ControlPlane:
             owner_ack=owner_ack,
             owner_code=owner_code,
         )
+        # A refusal must name the capacity window: an agent that set a window
+        # has to see whether it was accepted or silently discarded.
+        if isinstance(result, dict) and result.get("error") == "active_mission_exists":
+            result["capacity_window"] = capacity_window(self.cfg.hai_home)
+        return result
 
     def authorize_session(
         self,
