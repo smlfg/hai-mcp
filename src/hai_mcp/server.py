@@ -55,8 +55,11 @@ def hai_health(
     Use this when you need version, the running build (commit, branch, uncommitted changes,
     distance to origin/main), hai_home writability, owner-gate mode, or configuration
     warnings; use hai_status instead to inspect ACTIVE lanes, focus, inbox count, and
-    next-step flags. Pass any build.warnings on to the owner verbatim. Read-only. Returns
-    JSON with ok and health fields.
+    next-step flags. The capacity_window block always says whether a capacity window is
+    active and, when it is not, why it was rejected (reason, project_path, and the
+    registered projects) -- a rejected window never looks like "no window set". Pass any
+    build.warnings on to the owner verbatim. Read-only. Returns JSON with ok and health
+    fields.
     """
     return _json(get_control_plane().health(project_path))
 
@@ -158,8 +161,10 @@ def hai_set_focus(
     """Set focus and register an ACTIVE lane (maximum two).
 
     Use this when choosing what to work on; use hai_park instead for thoughts that must not
-    become lanes. Repeating the same focus is idempotent. Returns JSON with ok, focus_id,
-    active, and active_count, or max_active_lanes.
+    become lanes. Repeating the same focus is idempotent. An active capacity window raises
+    the lane limit for the project it names; the baseline limit still holds for every
+    other project. Returns JSON with ok, focus_id, active, and active_count, or
+    max_active_lanes.
     """
     return _json(get_control_plane().set_focus(focus_id, project_path=project_path, label=label))
 
@@ -315,7 +320,9 @@ def hai_open_mission(
     Use this when you need the full contract surface; use hai_mission_start for the thin
     fast-start wrapper, or hai_proof / hai_close_mission to finish the mission. An orphaned
     active mission can be superseded with supersede_orphan=true and a reason under the owner
-    gate. Purely additive when no mission is active; returns JSON with ok or error.
+    gate. Purely additive when no mission is active; returns JSON with ok or error. A
+    refusal because a mission is already active carries the capacity_window verdict, so
+    the agent sees whether a window was accepted or rejected and why.
     """
     return _json(
         get_control_plane().open_mission(
@@ -411,6 +418,56 @@ def hai_bind_project(
             local_path=local_path,
             owner_ack=owner_ack,
             reason=reason,
+        )
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
+    )
+)
+def hai_register_capacity_project(
+    project_path: Annotated[
+        str, Field(description="Project directory the owner releases for capacity windows.")
+    ],
+    max_active_lanes: Annotated[
+        StrictInt,
+        Field(
+            description=(
+                "Upper bound of ACTIVE lanes the owner grants this project inside a "
+                "capacity window (1..5, default 3). The window file may not ask for more."
+            )
+        ),
+    ] = None,
+    reason: Annotated[
+        str | None, Field(description="Reason recorded for the owner-approved registration.")
+    ] = None,
+    owner_code: Annotated[
+        str | None,
+        Field(description="One-time owner code delivered through the owner channel; omit on the first call."),
+    ] = None,
+    owner_ack: Annotated[
+        StrictBool,
+        Field(description="Legacy gate only: literal true asserts owner approval."),
+    ] = False,
+) -> str:
+    """Register a project for capacity windows under the owner gate.
+
+    Use this when the owner wants a capacity window for a project that is not
+    registered yet; the registry replaces a hardcoded project list, so a new
+    project needs an owner approval instead of a source change and an MCP
+    restart. The owner sets the window itself in HAI_HOME/CAPACITY_WINDOW.json.
+    Use hai_health to read the current capacity_window verdict and its reason.
+    Returns JSON with ok, project_path, registered_projects, and capacity_window.
+    """
+    return _json(
+        get_control_plane().register_capacity_project(
+            project_path=project_path,
+            max_active_lanes=max_active_lanes,
+            reason=reason,
+            owner_code=owner_code,
+            owner_ack=owner_ack,
         )
     )
 
