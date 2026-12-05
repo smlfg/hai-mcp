@@ -23,6 +23,7 @@
 | `hai_recover` | no (read + advice) | none |
 | `hai_open_mission` | mission + contract v1 | valid finite contract; no second active mission. Orphaned active mission (no valid lease): `supersede_orphan=true` + reason abandons it under the **owner gate**, then opens |
 | `hai_bind_project` | mount table | **owner_ack=true + reason** |
+| `hai_register_capacity_project` | capacity project registry | **owner gate**: one-time code from the owner channel, or Touch ID on macOS (`ack_legacy`: owner_ack=true + reason) |
 | `hai_authorize_session` | session lease | active mission; current contract version; capacity |
 | `hai_get_contract` | no | valid non-expired session lease |
 | `hai_check_activity` | audit only | valid session lease |
@@ -54,6 +55,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 | `hai_recover` | yes | no | yes |
 | `hai_open_mission` | no | no | no |
 | `hai_bind_project` | no | no | yes |
+| `hai_register_capacity_project` | no | no | yes |
 | `hai_authorize_session` | no | no | no |
 | `hai_get_contract` | yes | no | yes |
 | `hai_check_activity` | no | no | no |
@@ -69,7 +71,36 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 
 ## Owner gate
 
-The owner is a separate principal. Default mode `nonce`: the server delivers a one-time code through an owner channel the client cannot read (`file` or `ntfy`), or — on macOS with `HAI_OWNER_CHANNEL=touchid` — the server process itself shows a Touch ID prompt and records the approval. The client can pass a code channel only with a code a human relayed, and can pass Touch ID only by calling again after that process observed a successful biometric for the same fingerprint. `ack_legacy` keeps the old self-asserted `owner_ack`. Full contract: `docs/OWNER_GATE.md`.
+The owner is a separate principal. Default mode `nonce`: the server delivers a one-time code through an owner channel the client cannot read (`file` or `ntfy`), or — on macOS with `HAI_OWNER_CHANNEL=touchid` — the server process itself shows a Touch ID prompt and records the approval. The client can pass a code channel only with a code a human relayed, and can pass Touch ID only by calling again after that process observed a successful biometric for the same fingerprint. `ack_legacy` keeps the old self-asserted `owner_ack`. Full contract: `docs/OWNER_GATE.md`. A fourth gated action exists: `hai_register_capacity_project` releases one project for capacity windows.
+
+## Capacity window
+
+A capacity window lets the owner lift a capacity limit for one project for a
+bounded time. It is data, not code: the owner registers the project and sets
+the window, so a new project needs neither a source change nor an MCP restart.
+
+- **Policy file:** `HAI_HOME/CAPACITY_WINDOW.json` -- `enabled`,
+  `project_path`, `max_active_lanes`, `max_codex_writers`, `starts_at`,
+  `expires_at` (canonical UTC stamps, at most three hours, now inside the
+  window).
+- **Owner-managed project list:** `HAI_HOME/capacity/projects.json`. The
+  registry is written only through the owner gate
+  (`hai_register_capacity_project`): Touch ID or a one-time code. No project
+  path is hardcoded in the server.
+- **Verdict:** `hai_health.capacity_window` always reports `active`; when the
+  window is not active it also reports the `reason` (`no_window_file`,
+  `not_enabled`, `invalid_capacity`, `wrong_project`,
+  `capacity_above_grant`, `noncanonical_timestamp`,
+  `outside_bounded_window`, `invalid_json`, `policy_symlink`), the
+  `detail`, the `project_path` and the `registered_projects`. A rejected
+  window never looks like "no window set".
+- **Refusals:** `hai_open_mission` returns the same `capacity_window` verdict
+  with its `active_mission_exists` refusal, so an agent sees whether its
+  window was accepted or discarded.
+- **Effect:** while the window is active, the ACTIVE-lane limit rises to
+  `max_active_lanes` for the project the window names; every other project
+  keeps the baseline limit. The window does not admit a second concurrent
+  mission -- `hai_open_mission` keeps one active mission.
 
 ## Paths
 
@@ -77,6 +108,7 @@ The owner is a separate principal. Default mode `nonce`: the server delivers a o
 - `HAI_OWNER_HOME` (env, default `~/.hai-owner`) — owner channel `file`, and the optional Touch ID file fallback; never inside `HAI_HOME`
 - `HAI_OWNER_CHANNEL=touchid` — macOS Touch ID / device-owner prompt spawned by the server. Optional `HAI_OWNER_TOUCHID_TIMEOUT`, `HAI_OWNER_TOUCHID_HELPER`, `HAI_OWNER_TOUCHID_FALLBACK=file`
 - Logical projects: `HAI_HOME/core/projects.json` (`project_id` + per-device `mounts`)
+- Capacity window: `HAI_HOME/CAPACITY_WINDOW.json` (owner policy) and `HAI_HOME/capacity/projects.json` (owner-managed project registry)
 - Project artifacts: `<project_path>/Projek-Managment/` (legacy) or device mount + relative prefixes when `project_id` is set
 - All writes resolved and confined
 

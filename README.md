@@ -59,7 +59,7 @@ human. Concretely, an MCP control-plane:
 | **Mission contract** | `hai_open_mission`, `hai_get_contract`, `hai_recontract` |
 | **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned |
 | **Activity classification** | `hai_check_activity` / `hai_drift_check` — on-contract vs. off-contract |
-| **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes |
+| **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes (an owner-approved capacity window raises the limit for the project it names) |
 | **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` |
 | **Evidence & closure** | `hai_proof`, `hai_close_mission`, `hai_stop` |
 | **Inbox & intake** | `hai_intake`, `hai_distill`, `hai_park`, `hai_park_item` |
@@ -73,7 +73,7 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 
 ## Features
 
-- **One state engine, 23 tools** — three surfaces (legacy control plane,
+- **One state engine, 25 tools** — three surfaces (legacy control plane,
   mission lifecycle, daily-loop wrappers) sharing one hardened core.
 - **Strict fail-closed boundary** — inputs are typed and rejected, not
   coerced. A `String "2"` is refused for an `Integer` field; the server
@@ -98,6 +98,11 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
     system, surfaced as such by `hai_health`.
 - **Mount table** — `hai_bind_project` joins a logical `project_id` to a
   device-local directory behind `owner_ack + reason`.
+- **Capacity window** — the owner registers a project for capacity windows
+  (`hai_register_capacity_project`, owner gate) and sets the window in
+  `HAI_HOME/CAPACITY_WINDOW.json`. The project list is data, not code: a new
+  project needs no source change and no restart. `hai_health.capacity_window`
+  always names the reason when a window is rejected.
 - **Model-agnostic** — same binary, same tools, same contract. Switch LLMs
   without rewriting governance.
 - **Two transports** — stdio (default) and `streamable-http` with optional
