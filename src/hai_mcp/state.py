@@ -10,7 +10,11 @@ from typing import Any
 
 from hai_mcp.boundary import strict_int
 from hai_mcp.build_info import describe_build
-from hai_mcp.capacity_window import capacity_window
+from hai_mcp.capacity_window import (
+    canonical_path,
+    capacity_window,
+    window_lane_limit,
+)
 from hai_mcp.config import Config, ensure_hai_home
 from hai_mcp.ids import validate_intake_id
 from hai_mcp.locking import mission_state_lock
@@ -229,6 +233,37 @@ class ControlPlane:
             "message": "parked; ACTIVE lanes not modified",
         }
 
+    @staticmethod
+    def _project_lane_count(active: list[dict[str, Any]], project_path: str | None) -> int:
+        """How many ACTIVE lanes belong to this project."""
+        if not project_path:
+            return 0
+        try:
+            target = canonical_path(str(project_path))
+        except OSError:
+            return 0
+        count = 0
+        for item in active:
+            value = item.get("project_path")
+            if not isinstance(value, str) or not value.strip():
+                continue
+            try:
+                if canonical_path(value) == target:
+                    count += 1
+            except OSError:
+                continue
+        return count
+
+    @staticmethod
+    def _window_lane_limit(window: dict[str, Any], project_path: str | None) -> int | None:
+        """The lane limit an active capacity window grants for this project."""
+        if not project_path:
+            return None
+        try:
+            return window_lane_limit(window, project_path)
+        except OSError:
+            return None
+
     def set_focus(
         self,
         focus_id: str,
@@ -242,15 +277,29 @@ class ControlPlane:
         active: list[dict[str, Any]] = list(data.get("active", []))
         existing_ids = {item.get("id") for item in active}
         if focus_id not in existing_ids:
-            if len(active) >= self.cfg.max_active_lanes:
+            window = capacity_window(self.cfg.hai_home)
+            window_limit = self._window_lane_limit(window, project_path)
+            if window_limit is None:
+                allowed = len(active) < self.cfg.max_active_lanes
+                message = (
+                    f"already {len(active)} ACTIVE lanes "
+                    f"(max {self.cfg.max_active_lanes}); park or drop one first"
+                )
+            else:
+                project_lanes = self._project_lane_count(active, project_path)
+                allowed = project_lanes < window_limit
+                message = (
+                    f"already {project_lanes} ACTIVE lanes for {project_path} "
+                    f"(max {window_limit} in the active capacity window); "
+                    f"park or drop one first"
+                )
+            if not allowed:
                 return {
                     "ok": False,
                     "error": "max_active_lanes",
-                    "message": (
-                        f"already {len(active)} ACTIVE lanes "
-                        f"(max {self.cfg.max_active_lanes}); park or drop one first"
-                    ),
+                    "message": message,
                     "active": active,
+                    "capacity_window": window,
                 }
             entry: dict[str, Any] = {
                 "id": focus_id,
