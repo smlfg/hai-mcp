@@ -12,6 +12,11 @@ from hai_mcp.boundary import strict_int
 from hai_mcp.build_info import describe_build
 from hai_mcp.config import Config, ensure_hai_home
 from hai_mcp.ids import validate_intake_id
+from hai_mcp.interaction import (
+    PAIR,
+    interaction_rules,
+    normalize_interaction_mode,
+)
 from hai_mcp.locking import mission_state_lock
 from hai_mcp.mission import MissionEngine, _new_id, _utc_now
 from hai_mcp.projects import ProjectStore
@@ -113,11 +118,32 @@ class ControlPlane:
                 return {"ok": False, "error": exc.code, "message": exc.message}
         return result
 
+    def active_interaction(self) -> tuple[str | None, str | None, dict[str, Any] | None]:
+        """The active mission's interaction mode, so an agent sees it at session start.
+
+        Returns (mission_id, interaction_mode, interaction_rules); all three are
+        None when no mission is active.
+        """
+        pointer = self.mission.load_active_pointer()
+        mission_id = pointer.get("mission_id")
+        if not mission_id or pointer.get("status") != "active":
+            return None, None, None
+        contract = self.mission.current_contract(str(mission_id))
+        if not contract:
+            return str(mission_id), None, None
+        mode = normalize_interaction_mode(contract.get("interaction_mode"))
+        rules = contract.get("interaction_rules") or interaction_rules(mode)
+        return str(mission_id), mode, rules
+
     def status(self, project_path: str | None = None) -> dict[str, Any]:
         active = self.load_active()
         inbox_count = len(list(self.inbox_dir.glob("*.md"))) if self.inbox_dir.is_dir() else 0
+        mission_id, interaction_mode, interaction_rules_value = self.active_interaction()
         out: dict[str, Any] = {
             "ok": True,
+            "interaction_mode": interaction_mode,
+            "interaction_rules": interaction_rules_value,
+            "mission_id": mission_id,
             "focus_id": active.get("focus_id"),
             "active": active.get("active", []),
             "active_count": len(active.get("active", [])),
@@ -470,6 +496,7 @@ class ControlPlane:
         supersede_reason: str = "",
         owner_ack: Any = False,
         owner_code: Any = None,
+        interaction_mode: Any = None,
     ) -> dict[str, Any]:
         return self.mission.open_mission(
             objective=objective,
@@ -482,6 +509,7 @@ class ControlPlane:
             supersede_reason=supersede_reason,
             owner_ack=owner_ack,
             owner_code=owner_code,
+            interaction_mode=interaction_mode,
         )
 
     def authorize_session(
@@ -706,6 +734,39 @@ class ControlPlane:
             "message": "one decision, one next step; the rest is parked",
         }
 
+    def _pair_mode_practice(self, mission_id: str) -> list[str]:
+        """Currency logbook entries for a pair-mode day, derived from the audit trail.
+
+        Only what the server can prove: the done criteria that were actually
+        exercised while the mission ran in pair mode. Owner-supplied entries
+        always win, and the owner stays free to correct the list.
+        """
+        contract = self.mission.current_contract(mission_id)
+        if not contract:
+            return []
+        criteria = {
+            str(c.get("id")): str(c.get("description", ""))
+            for c in contract.get("done_criteria", [])
+            if isinstance(c, dict)
+        }
+        entries: list[str] = []
+        for path in sorted(self.mission.audit_dir.glob("A-*.json")):
+            event = read_json(path, {})
+            if not isinstance(event, dict):
+                continue
+            if event.get("event_type") != "activity_checked":
+                continue
+            if event.get("mission_id") != mission_id:
+                continue
+            criterion_id = str(event.get("criterion_id") or "")
+            if not criterion_id:
+                continue
+            description = criteria.get(criterion_id, criterion_id)
+            entry = f"pair mode: owner worked on {description}"
+            if entry not in entries:
+                entries.append(entry)
+        return entries
+
     def stop_day(
         self,
         day: str,
@@ -738,6 +799,25 @@ class ControlPlane:
                 paused_mission = active["mission_id"]
                 revoked = self.mission.revoke_all_sessions(paused_mission, reason="day_stopped")
 
+        interaction_mode: str | None = None
+        if paused_mission:
+            contract = self.mission.current_contract(str(paused_mission))
+            if contract:
+                interaction_mode = normalize_interaction_mode(contract.get("interaction_mode"))
+
+        suggestions: list[str] = []
+        if manual_practice is None and interaction_mode == PAIR:
+            # Pair mode: the owner typed, so the currency logbook can be pre-filled
+            # from the criteria that were actually exercised. Owner entries still win.
+            suggestions = self._pair_mode_practice(str(paused_mission))
+            practice = suggestions
+        if manual_practice is not None:
+            practice_source = "owner"
+        elif suggestions:
+            practice_source = "pair_mode_inferred"
+        else:
+            practice_source = "none"
+
         stop_id = _new_id("A")
         self.stop_dir.mkdir(parents=True, exist_ok=True)
         path = self.stop_dir / f"{stop_id}.json"
@@ -753,6 +833,8 @@ class ControlPlane:
             "clearer": str(clearer or "").strip(),
             "agency_gained": str(agency_gained or "").strip(),
             "manual_practice": practice,
+            "manual_practice_source": practice_source,
+            "interaction_mode": interaction_mode,
             "paused_mission": paused_mission,
             "revoked_sessions": revoked,
             "next_mission": None,
@@ -766,6 +848,8 @@ class ControlPlane:
             "stop_id": stop_id,
             "path": str(path),
             "manual_practice": practice,
+            "manual_practice_source": practice_source,
+            "interaction_mode": interaction_mode,
             "paused_mission": paused_mission,
             "revoked_sessions": revoked,
             "next_mission": None,

@@ -13,6 +13,13 @@ from typing import Any
 
 from hai_mcp.boundary import strict_constraint_max_parallel, strict_int, strict_optional_time_limit_hours
 from hai_mcp.config import Config, ensure_hai_home
+from hai_mcp.interaction import (
+    PAIR,
+    PAIR_OWNER_ACTIONS,
+    interaction_rules,
+    normalize_interaction_mode,
+    validate_interaction_mode,
+)
 from hai_mcp.ids import (
     IdentifierError,
     require_mission_id,
@@ -33,7 +40,9 @@ VAGUE_OBJECTIVE_PATTERNS = (
     re.compile(r"^\s*everything\s*$", re.I),
     re.compile(r"^\s*misc(?:ellaneous)?\s*$", re.I),
 )
-RECONTRACT_MUTABLE_FIELDS = frozenset({"objective", "artifact", "done_criteria", "non_goals", "constraints"})
+RECONTRACT_MUTABLE_FIELDS = frozenset(
+    {"objective", "artifact", "done_criteria", "non_goals", "constraints", "interaction_mode"}
+)
 RECONTRACT_SYSTEM_FIELDS = frozenset(
     {
         "mission_id",
@@ -309,6 +318,7 @@ class MissionEngine:
         owner: str,
         *,
         require_mount_fields: bool = False,
+        interaction_mode: Any = None,
     ) -> tuple[dict[str, Any] | None, list[str], str]:
         issues: list[str] = []
         objective = str(objective or "").strip()
@@ -328,6 +338,13 @@ class MissionEngine:
 
         non_goals_norm = [str(x).strip() for x in (non_goals or []) if str(x).strip()]
         constraints = dict(constraints or {})
+        if "interaction_mode" in constraints:
+            issues.append(
+                "interaction_mode is a top-level contract field, not a constraint"
+            )
+        mode, mode_err = validate_interaction_mode(interaction_mode)
+        if mode_err:
+            issues.append(mode_err)
         project_id = constraints.get("project_id")
         device_id = constraints.get("device_id")
         project_path = constraints.get("project_path")
@@ -395,6 +412,8 @@ class MissionEngine:
                 "max_parallel_sessions": max_parallel if max_parallel is not None else 1,
                 "time_limit_hours": time_limit,
             },
+            "interaction_mode": mode or normalize_interaction_mode(None),
+            "interaction_rules": interaction_rules(mode),
         }
         status = "review_required" if issues else "validated"
         return body, issues, status
@@ -411,6 +430,7 @@ class MissionEngine:
         supersede_reason: str = "",
         owner_ack: Any = False,
         owner_code: Any = None,
+        interaction_mode: Any = None,
     ) -> dict[str, Any]:
         orphan: dict[str, Any] | None = None
         with mission_state_lock(self.cfg.hai_home):
@@ -446,6 +466,7 @@ class MissionEngine:
                 supersede_reason=supersede_reason,
                 owner_ack=owner_ack,
                 owner_code=owner_code,
+                interaction_mode=interaction_mode,
             )
 
         with mission_state_lock(self.cfg.hai_home):
@@ -461,6 +482,7 @@ class MissionEngine:
             body, issues, validation = self._validate_open_payload(
                 objective, artifact, done_criteria, non_goals, constraints, owner,
                 require_mount_fields=True,
+                interaction_mode=interaction_mode,
             )
             if validation == "review_required":
                 audit = self.append_audit(
@@ -577,6 +599,7 @@ class MissionEngine:
         supersede_reason: str,
         owner_ack: Any,
         owner_code: Any,
+        interaction_mode: Any = None,
     ) -> dict[str, Any]:
         reason = str(supersede_reason or "").strip()
         if not reason:
@@ -590,6 +613,7 @@ class MissionEngine:
         _, issues, validation = self._validate_open_payload(
             objective, artifact, done_criteria, non_goals, constraints, owner,
             require_mount_fields=True,
+            interaction_mode=interaction_mode,
         )
         if validation == "review_required":
             return {
@@ -620,6 +644,7 @@ class MissionEngine:
             non_goals=non_goals,
             constraints=constraints,
             owner=owner,
+            interaction_mode=interaction_mode,
         )
         opened["superseded_mission_id"] = orphan["mission_id"]
         opened["superseded_audit_event_id"] = closed.get("audit_event_id")
@@ -987,6 +1012,8 @@ class MissionEngine:
                 remaining_seconds = 0
 
         project_id = self._contract_project_id(contract)
+        interaction_mode = normalize_interaction_mode(contract.get("interaction_mode"))
+        interaction_rules_value = contract.get("interaction_rules") or interaction_rules(interaction_mode)
         session_device_id = session.get("device_id")
         mount_path: str | None = None
         if project_id and session_device_id:
@@ -1005,6 +1032,8 @@ class MissionEngine:
             "project_id": project_id,
             "device_id": session_device_id,
             "mount_path": mount_path,
+            "interaction_mode": interaction_mode,
+            "interaction_rules": interaction_rules_value,
             "contract": contract,
             "done_criteria": contract.get("done_criteria", []),
             "non_goals": contract.get("non_goals", []),
@@ -1097,6 +1126,7 @@ class MissionEngine:
 
         step = str(activity_step or "").strip()
         crit_id = str(criterion_id or "").strip()
+        interaction_mode = normalize_interaction_mode(contract.get("interaction_mode"))
         valid_ids = {c["id"] for c in contract.get("done_criteria", [])}
         session_crits = set(session.get("criterion_ids", []))
         non_goals = contract.get("non_goals", [])
@@ -1122,6 +1152,17 @@ class MissionEngine:
                     cap_violation = (f"trace action {action} lacks capability", "constraints.capabilities")
                     break
 
+        pair_violation: tuple[str, str] | None = None
+        if interaction_mode == PAIR:
+            for event in trace_events or []:
+                action = str(event.get("action", "")).strip().lower()
+                if action in PAIR_OWNER_ACTIONS:
+                    pair_violation = (
+                        f"pair mode reserves '{action}' for the owner; the agent only explains it",
+                        "interaction_mode.pair.owner_runs_actions",
+                    )
+                    break
+
         if path_violation:
             classification = "drift"
             required_action = "stop"
@@ -1130,6 +1171,10 @@ class MissionEngine:
             classification = "drift"
             required_action = "stop"
             reason, clause = cap_violation
+        elif pair_violation:
+            classification = "drift"
+            required_action = "stop"
+            reason, clause = pair_violation
         elif not step:
             classification = "unclear"
             required_action = "pause"
@@ -1182,6 +1227,7 @@ class MissionEngine:
             "clause": clause,
             "activity_kind": activity_kind,
             "criterion_id": crit_id or None,
+            "interaction_mode": interaction_mode,
             "evidence": evidence,
         }
         self.append_audit(
@@ -1201,6 +1247,7 @@ class MissionEngine:
                 "affected_path_count": len(affected_paths or []),
                 "trace_action_count": len(trace_actions),
                 "trace_actions": trace_actions,
+                "interaction_mode": interaction_mode,
                 "activity_kind": activity_kind,
             },
         )
@@ -1271,8 +1318,21 @@ class MissionEngine:
         for key in sorted(RECONTRACT_MUTABLE_FIELDS):
             ov = old.get(key)
             nv = new.get(key)
+            if key == "interaction_mode":
+                # A contract written before the field existed means "delegate".
+                ov = normalize_interaction_mode(ov)
+                nv = normalize_interaction_mode(nv)
             if ov != nv:
                 diff.append({"field": key, "old": ov, "new": nv})
+        if any(d["field"] == "interaction_mode" for d in diff):
+            # The tutor rules travel with the mode: show the owner what the switch means.
+            diff.append(
+                {
+                    "field": "interaction_rules",
+                    "old": interaction_rules(normalize_interaction_mode(old.get("interaction_mode"))),
+                    "new": interaction_rules(normalize_interaction_mode(new.get("interaction_mode"))),
+                }
+            )
         return diff
 
     def _build_recontract_candidate(
@@ -1295,6 +1355,14 @@ class MissionEngine:
                     "ok": False,
                     "error": "invalid_args",
                     "message": f"unknown recontract field: {key}",
+                }
+        if "interaction_mode" in changes:
+            mode, mode_err = validate_interaction_mode(changes.get("interaction_mode"))
+            if mode_err:
+                return None, {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": f"invalid interaction_mode: {mode_err}",
                 }
 
         candidate = copy.deepcopy(old_contract)
@@ -1330,6 +1398,7 @@ class MissionEngine:
             non_goals=candidate.get("non_goals"),
             constraints=candidate.get("constraints"),
             owner=str(old_owner or ""),
+            interaction_mode=candidate.get("interaction_mode"),
         )
         if validation == "review_required":
             return None, {

@@ -74,7 +74,9 @@ def hai_status(
     """Return ACTIVE lanes, focus, inbox count, and optional project next-step flags.
 
     Use this when you need current control-plane state; use hai_health instead to diagnose
-    the server or project path itself. Read-only. Returns JSON with ok and the status fields.
+    the server or project path itself. The active mission's interaction_mode (delegate or
+    pair) and its interaction_rules are reported here, so an agent sees the working mode
+    at session start. Read-only. Returns JSON with ok and the status fields.
     """
     return _json(get_control_plane().status(project_path))
 
@@ -309,13 +311,24 @@ def hai_open_mission(
         str | None,
         Field(description="One-time owner code for superseding; omit on the first call."),
     ] = None,
+    interaction_mode: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Who does the work: delegate (default, the agent does it) or pair "
+                "(the owner types, the agent tutors). Changing it later needs the owner gate."
+            )
+        ),
+    ] = None,
 ) -> str:
     """Open a bounded mission with a versioned canonical contract; one active mission globally.
 
     Use this when you need the full contract surface; use hai_mission_start for the thin
     fast-start wrapper, or hai_proof / hai_close_mission to finish the mission. An orphaned
     active mission can be superseded with supersede_orphan=true and a reason under the owner
-    gate. Purely additive when no mission is active; returns JSON with ok or error.
+    gate. interaction_mode decides who does the work: delegate (default) or pair (the owner
+    types, the agent tutors). Purely additive when no mission is active; returns JSON with
+    ok or error.
     """
     return _json(
         get_control_plane().open_mission(
@@ -329,6 +342,7 @@ def hai_open_mission(
             supersede_reason=supersede_reason,
             owner_ack=owner_ack,
             owner_code=owner_code,
+            interaction_mode=interaction_mode,
         )
     )
 
@@ -426,8 +440,10 @@ def hai_get_contract(
     """Return the exact canonical mission contract for a valid session lease.
 
     Use this when you need the full contract rather than a summary; use hai_recontract instead
-    to change it under the owner gate, or hai_check_activity to check activity. Read-only.
-    Returns JSON with ok and the contract.
+    to change it under the owner gate, or hai_check_activity to check activity. The result
+    carries interaction_mode (delegate or pair) and the matching interaction_rules, so the
+    agent knows whether it may work or must tutor. Read-only. Returns JSON with ok and the
+    contract.
     """
     return _json(get_control_plane().get_contract(session_id))
 
@@ -545,8 +561,9 @@ def hai_recontract(
 
     Use this when the contract itself must change; use hai_get_contract instead to read it, or
     hai_close_mission to end the mission instead. The nonce gate returns the diff on the first
-    call, then takes an owner_code; legacy mode uses owner_ack=true. Destructive because it
-    replaces contract state and revokes leases; returns JSON with ok or error.
+    call, then takes an owner_code; legacy mode uses owner_ack=true. interaction_mode is a
+    mutable field, so switching between delegate and pair always needs the owner. Destructive
+    because it replaces contract state and revokes leases; returns JSON with ok or error.
     """
     return _json(
         get_control_plane().recontract(
@@ -691,12 +708,22 @@ def hai_mission_start(
         dict[str, Any] | None,
         Field(description="Optional constraint map; time_limit_hours is merged into it."),
     ] = None,
+    interaction_mode: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Who does the work: delegate (default, the agent does it) or pair "
+                "(the owner types, the agent tutors). Changing it later needs the owner gate."
+            )
+        ),
+    ] = None,
 ) -> str:
     """Fast-start a mission from problem, artifact, and optional time limit.
 
     Use this when you want the thin wrapper; use hai_open_mission instead for the full contract
-    surface with supersede and owner options. Has the same gate as hai_open_mission. Returns
-    JSON with ok or error.
+    surface with supersede and owner options. Has the same gate as hai_open_mission.
+    interaction_mode decides who does the work: delegate (default) or pair (the owner types,
+    the agent tutors). Returns JSON with ok or error.
     """
     merged = dict(constraints or {})
     if time_limit_hours is not None:
@@ -712,6 +739,7 @@ def hai_mission_start(
             non_goals=non_goals,
             constraints=merged,
             owner=owner,
+            interaction_mode=interaction_mode,
         )
     )
 
@@ -824,8 +852,9 @@ def hai_stop(
 
     Use this when ending the workday; use hai_close_mission or hai_proof instead to finish a
     mission, because stop does not close missions. Destructive because it invalidates leases;
-    manual_practice records what the owner did by hand. Returns JSON with ok, status, stop_id,
-    and revoked_sessions.
+    manual_practice records what the owner did by hand. In pair mode the logbook is pre-filled
+    from the criteria that were exercised, and the owner entries always win. Returns JSON with
+    ok, status, stop_id, and revoked_sessions.
     """
     return _json(
         get_control_plane().stop_day(
