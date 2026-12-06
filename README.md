@@ -196,6 +196,19 @@ Manual config:
 Same shape — point at the `uv run --directory … hai-mcp` command and pass
 the two env vars. More snippets live in `docs/client-snippets/`.
 
+### OpenCode
+
+OpenCode can enforce the lease in the harness itself: the
+[`tool.execute.before` gate](docs/OPENCODE_GATE.md) blocks a write when
+another session already holds the writer slot of the project root.
+
+```bash
+cp plugins/opencode/hai-gate.mjs ~/.config/opencode/plugins/hai-gate.mjs
+```
+
+The plugin reads one small file per tool call — no control-plane round trip.
+`HAI_GATE=off` switches it off.
+
 ---
 
 ## Sample usage — driving the protocol
@@ -294,6 +307,8 @@ real sensor; CI mocks the helper. Detail:
 - **Per-project:** `<project_path>/Projek-Managment/` (legacy) or device
   mount + relative prefixes when a `project_id` is bound
 - **Mount table:** `HAI_HOME/core/projects.json`
+- **Writer slots:** `HAI_HOME/writers/<hash>.json` — one per project root,
+  read by the harness gate ([`docs/OPENCODE_GATE.md`](docs/OPENCODE_GATE.md))
 
 All writes are resolved and confined to these roots.
 
