@@ -15,6 +15,7 @@ dev = [
 
 [project.scripts]
 hai-mcp = "hai_mcp.server:main"
+hai = "hai_mcp.cli:main"
 
 [build-system]
 requires = ["hatchling"]
