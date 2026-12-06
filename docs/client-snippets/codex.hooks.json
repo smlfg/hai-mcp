@@ -1,0 +1,18 @@
+{
+  "description": "HAI-MCP lease gate: block writes without a valid session lease",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --directory /home/smlflg/Projekte/MBP_Mirgraatin/HAI-MCP hai hook-pretooluse --url http://127.0.0.1:8765/mcp",
+            "timeout": 20,
+            "statusMessage": "Checking the HAI lease"
+          }
+        ]
+      }
+    ]
+  }
+}

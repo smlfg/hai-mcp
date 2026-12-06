@@ -25,6 +25,7 @@
 | `hai_bind_project` | mount table | **owner_ack=true + reason** |
 | `hai_authorize_session` | session lease | active mission; current contract version; capacity |
 | `hai_get_contract` | no | valid non-expired session lease |
+| `hai_pretooluse_gate` | no | valid session lease bound to the calling harness session; write target inside the leased scope (fail closed) |
 | `hai_check_activity` | audit only | valid session lease |
 | `hai_park_item` | parking record | rationale required; no execution right |
 | `hai_recontract` | new contract version + lease revocation | **owner gate**: one-time code or Touch ID, bound to the diff (`ack_legacy`: owner_ack=true); reason required; break_glass needs marker |
@@ -56,6 +57,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 | `hai_bind_project` | no | no | yes |
 | `hai_authorize_session` | no | no | no |
 | `hai_get_contract` | yes | no | yes |
+| `hai_pretooluse_gate` | yes | no | yes |
 | `hai_check_activity` | no | no | no |
 | `hai_park_item` | no | no | no |
 | `hai_recontract` | no | yes | no |
@@ -112,6 +114,22 @@ Structured JSON in tool result with `ok: false` and `error` code:
 - `owner_denied` (Touch ID was cancelled, timed out, or attested a different change; gate stays closed)
 
 `owner_gate_required` carries `detail`: `malformed_owner_code`, `invalid_owner_code`, `no_pending_challenge`; or `status: pending_owner_code` / `owner_approved` with the `challenge_id`. `owner_denied` carries `detail`: `user_cancel`, `timeout`, `auth_failed`, `fingerprint_mismatch`, `reason_mismatch`. See `docs/OWNER_GATE.md`.
+
+## PreToolUse gate
+
+`hai_pretooluse_gate` answers one question for a harness hook: may this session write these paths? It is read-only and fails closed.
+
+| `error` | Meaning |
+|---|---|
+| `no_active_lease` | no lease is bound to the calling harness session |
+| `ambiguous_lease` | more than one lease carries the same `harness_id` |
+| `lease_expired` | the lease expired |
+| `lease_revoked` | the lease was revoked (recontract, close, day stop) |
+| `contract_version_mismatch` | the lease was authorized against an older contract |
+| `path_outside_allowed` | a write target is outside the project root / `allowed_paths` |
+| `device_mount_required` | the leased scope cannot be resolved for this device |
+
+The verdict is in `decision` (`allow` / `deny`); `reason` carries the text shown in the harness pane. See `docs/HOOK_GATE.md`.
 
 ## Transport note
 

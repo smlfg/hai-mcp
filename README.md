@@ -73,7 +73,7 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 
 ## Features
 
-- **One state engine, 23 tools** — three surfaces (legacy control plane,
+- **One state engine, 25 tools** — three surfaces (legacy control plane,
   mission lifecycle, daily-loop wrappers) sharing one hardened core.
 - **Strict fail-closed boundary** — inputs are typed and rejected, not
   coerced. A `String "2"` is refused for an `Integer` field; the server
@@ -102,9 +102,13 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
   without rewriting governance.
 - **Two transports** — stdio (default) and `streamable-http` with optional
   bearer-token binding (loopback only by default).
+- **Harness-level enforcement** — `hai hook-pretooluse` blocks a write in
+  Claude Code and Codex when the session has no valid lease. The control plane
+  decides, the harness enforces, and the gate fails closed. See
+  [`docs/HOOK_GATE.md`](docs/HOOK_GATE.md).
 - **Checkpoint & recover** — `hai_checkpoint` snapshots context; `hai_recover`
   returns the smallest recovery next action.
-- **203 tests green** — the engine is covered; the slice remains open
+- **236 tests green** — the engine is covered; the slice remains open
   for the learning-budget and owner-instrument follow-ups.
 
 ---
@@ -137,7 +141,7 @@ uv run hai-mcp
 
 ## Sample usage — wiring the server into a client
 
-The server is **transport-agnostic**; every MCP client gets the same 23
+The server is **transport-agnostic**; every MCP client gets the same 25
 tools. Drop the snippet into the client's MCP config and restart.
 
 ### Claude Code / Claude Desktop
@@ -195,6 +199,21 @@ Manual config:
 
 Same shape — point at the `uv run --directory … hai-mcp` command and pass
 the two env vars. More snippets live in `docs/client-snippets/`.
+
+### Enforcing the lease in the harness (Claude Code, Codex)
+
+A lease is only a convention until the harness refuses the write. Run one
+control plane over HTTP and add the pre-tool hook:
+
+```bash
+uv run hai-mcp --transport streamable-http --host 127.0.0.1 --port 8765
+```
+
+Copy-paste ready hook configurations live in
+[`docs/client-snippets/claude-code.hooks.json`](docs/client-snippets/claude-code.hooks.json)
+and [`docs/client-snippets/codex.hooks.json`](docs/client-snippets/codex.hooks.json).
+The full contract — decision table, lease binding, limits — is in
+[`docs/HOOK_GATE.md`](docs/HOOK_GATE.md).
 
 ---
 
@@ -313,7 +332,7 @@ hai-mcp/
 │   └── visuals/              # mission-lifecycle banner assets
 ├── scripts/                  # stdio smoke + impact-eval runner
 ├── src/hai_mcp/              # the server
-└── tests/                    # 203 tests
+└── tests/                    # 236 tests
 ```
 
 ---
