@@ -24,6 +24,7 @@ from hai_mcp.owner_gate import OwnerGate
 from hai_mcp.paths import PathError, assert_relative_allowed, assert_under, real_path, require_project_path
 from hai_mcp.projects import ProjectStore, validate_ident
 from hai_mcp.storage import read_json, write_json
+from hai_mcp.writers import publish_writer, release_writer, writer_summary
 
 SENSITIVE_TRACE_ACTIONS = frozenset(
     {"commit", "push", "deploy", "delete", "secrets", "force_push", "rm_rf"}
@@ -296,8 +297,53 @@ class MissionEngine:
                 session["revoked_at"] = _utc_now()
                 session["revoke_reason"] = reason
                 self.save_session(session)
+                self._release_writer_slot(session)
                 revoked.append(session["session_id"])
         return revoked
+
+    def _publish_writer_slot(self, contract: dict[str, Any], lease: dict[str, Any]) -> dict[str, Any] | None:
+        """Publish the writer slot of a lease.
+
+        The slot is the fast path of the harness gate (docs/OPENCODE_GATE.md):
+        one small file under HAI_HOME instead of a control-plane call per tool
+        call. A project root without a resolvable path has no slot.
+        """
+        root, _err = self._resolve_project_root(contract, device_id=lease.get("device_id"))
+        if root is None:
+            return None
+        published = publish_writer(
+            self.cfg.hai_home,
+            str(root),
+            lease_id=lease["session_id"],
+            session_id=lease["session_id"],
+            harness_id=lease.get("harness_id"),
+            expires_at=lease["expires_at"],
+            lease_expires_at=lease.get("expires_at"),
+        )
+        return {
+            "status": published["status"],
+            "project_root": str(root),
+            "writer": writer_summary(published.get("writer")),
+        }
+
+    def _release_writer_slot(self, session: dict[str, Any]) -> bool:
+        """Release the writer slot that belongs to a revoked lease.
+
+        A slot owned by somebody else is never removed: the writer slot is a
+        mutex and only the holder (or its lease) may release it.
+        """
+        mission_id = str(session.get("mission_id") or "")
+        contract = self.current_contract(mission_id) if mission_id else None
+        if not contract:
+            return False
+        root, _err = self._resolve_project_root(
+            contract,
+            device_id=session.get("device_id"),
+            session=session,
+        )
+        if root is None:
+            return False
+        return release_writer(self.cfg.hai_home, str(root), lease_id=session.get("session_id"))
 
     def _validate_open_payload(
         self,
@@ -926,12 +972,14 @@ class MissionEngine:
                 "session_authorized",
                 {"mission_id": mission_id, "session_id": session_id, "contract_version": version},
             )
+            writer_slot = self._publish_writer_slot(contract, lease)
             return {
                 "ok": True,
                 "status": "granted",
                 "session_id": session_id,
                 "session_lease": lease,
                 "audit_event_id": audit["event_id"],
+                "writer_slot": writer_slot,
             }
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:

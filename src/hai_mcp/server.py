@@ -366,7 +366,9 @@ def hai_authorize_session(
 
     Use this when an agent needs permission to work under a contract; use hai_get_contract
     instead to read that contract. The mission must be active and the contract version must
-    match. Returns JSON with ok, session_id, and lease fields, or error.
+    match. The lease also publishes the writer slot of the project root (writer_slot), which
+    a harness gate reads before every write. Returns JSON with ok, session_id, lease fields,
+    and writer_slot, or error.
     """
     return _json(
         get_control_plane().authorize_session(

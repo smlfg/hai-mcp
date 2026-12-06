@@ -77,6 +77,9 @@ The owner is a separate principal. Default mode `nonce`: the server delivers a o
 - `HAI_OWNER_HOME` (env, default `~/.hai-owner`) — owner channel `file`, and the optional Touch ID file fallback; never inside `HAI_HOME`
 - `HAI_OWNER_CHANNEL=touchid` — macOS Touch ID / device-owner prompt spawned by the server. Optional `HAI_OWNER_TOUCHID_TIMEOUT`, `HAI_OWNER_TOUCHID_HELPER`, `HAI_OWNER_TOUCHID_FALLBACK=file`
 - Logical projects: `HAI_HOME/core/projects.json` (`project_id` + per-device `mounts`)
+- Writer slots: `HAI_HOME/writers/<sha256(project_root)[:16]>.json` — one per
+  project root, published by `hai_authorize_session`, released on lease
+  revocation, read by the harness gate (`docs/OPENCODE_GATE.md`)
 - Project artifacts: `<project_path>/Projek-Managment/` (legacy) or device mount + relative prefixes when `project_id` is set
 - All writes resolved and confined
 
@@ -120,4 +123,5 @@ Optional `streamable-http` transport is trusted-localhost or bearer-token gated 
 ## Session / close device fields
 
 - `hai_authorize_session`: optional `device_id`, `harness_id` (required `device_id` when contract has `project_id`)
+- `hai_authorize_session`: publishes the writer slot of the project root and reports it as `writer_slot`
 - `hai_close_mission` / `hai_proof`: optional `device_id` (required when contract has `project_id`)
