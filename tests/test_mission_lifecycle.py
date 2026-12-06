@@ -101,6 +101,178 @@ def test_open_mission_review_required_vague_objective(plane: ControlPlane, proje
     assert any("too broad" in i for i in r["issues"])
 
 
+def test_open_mission_review_required_unknown_capability(plane: ControlPlane, project: Path) -> None:
+    """A capability outside read/write/test must never be reported as validated."""
+    r = plane.open_mission(
+        objective="Do something",
+        artifact="some/file.py",
+        done_criteria=[{"id": "dc-1", "description": "x"}],
+        non_goals=[],
+        constraints={"project_path": str(project), "capabilities": ["item"]},
+        owner="samuel",
+    )
+    assert r["ok"] is False
+    assert r["error"] == "review_required"
+    assert r["status"] == "review_required"
+    assert any("capabilit" in issue for issue in r["issues"])
+    assert plane.mission.load_active_pointer()["mission_id"] is None
+
+
+def test_open_mission_review_required_empty_capabilities(plane: ControlPlane, project: Path) -> None:
+    r = plane.open_mission(
+        objective="Do something",
+        artifact="some/file.py",
+        done_criteria=[{"id": "dc-1", "description": "x"}],
+        non_goals=[],
+        constraints={"project_path": str(project), "capabilities": []},
+        owner="samuel",
+    )
+    assert r["ok"] is False
+    assert r["error"] == "review_required"
+    assert any("capabilit" in issue for issue in r["issues"])
+
+
+def test_open_mission_review_required_non_list_capabilities(plane: ControlPlane, project: Path) -> None:
+    for raw in (None, "read", 7):
+        r = plane.open_mission(
+            objective="Do something",
+            artifact="some/file.py",
+            done_criteria=[{"id": "dc-1", "description": "x"}],
+            non_goals=[],
+            constraints={"project_path": str(project), "capabilities": raw},
+            owner="samuel",
+        )
+        assert r["ok"] is False
+        assert r["error"] == "review_required"
+        assert any("capabilit" in issue for issue in r["issues"])
+
+
+def test_open_mission_capabilities_default_to_known_vocabulary(plane: ControlPlane, project: Path) -> None:
+    r = plane.open_mission(
+        objective="Do something",
+        artifact="some/file.py",
+        done_criteria=[{"id": "dc-1", "description": "x"}],
+        non_goals=[],
+        constraints={"project_path": str(project)},
+        owner="samuel",
+    )
+    assert r["ok"] is True
+    assert r["contract"]["constraints"]["capabilities"] == ["read", "write", "test"]
+
+
+def _break_stored_capabilities(plane: ControlPlane, mission_id: str, version: int) -> None:
+    """Simulate a contract stored before the capability vocabulary was enforced."""
+    path = plane.mission.contract_path(mission_id, version)
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    contract["constraints"]["capabilities"] = ["item"]
+    contract.pop("contract_hash", None)
+    contract["contract_hash"] = contract_hash(contract)
+    path.write_text(json.dumps(contract), encoding="utf-8")
+
+
+def test_authorize_session_points_at_repairable_contract(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    _break_stored_capabilities(plane, opened["mission_id"], opened["contract_version"])
+
+    denied = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="composer",
+        role="builder",
+        contribution="write tests",
+        expected_result="green",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+        capabilities=["read", "write", "test"],
+    )
+    assert denied["ok"] is False
+    assert denied["clause"] == "constraints.capabilities"
+    assert denied["contract_capabilities"] == ["item"]
+    assert "recontract" in denied["next_action"]
+    remediation = denied["remediation"]
+    assert remediation["tool"] == "hai_recontract"
+    assert remediation["changes"]["constraints"]["capabilities"] == ["read", "write", "test"]
+
+    # The repair payload from the denial must actually repair the stored contract.
+    fixed = plane.recontract(
+        mission_id=remediation["mission_id"],
+        contract_version=remediation["contract_version"],
+        reason=remediation["reason"],
+        changes=remediation["changes"],
+        owner_ack=True,
+    )
+    assert fixed["ok"] is True
+    assert fixed["contract_version"] == 2
+
+    granted = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=fixed["contract_version"],
+        agent_identity="composer",
+        role="builder",
+        contribution="write tests",
+        expected_result="green",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+        capabilities=["read", "write", "test"],
+    )
+    assert granted["ok"] is True
+    assert granted["session_lease"]["capabilities"] == ["read", "write", "test"]
+
+
+def test_authorize_session_reports_unsatisfiable_contract_capabilities(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    _break_stored_capabilities(plane, opened["mission_id"], opened["contract_version"])
+
+    denied = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="composer",
+        role="builder",
+        contribution="write tests",
+        expected_result="green",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+    )
+    assert denied["ok"] is False
+    assert denied["reason"] == "contract_capabilities_unsatisfiable"
+    assert denied["remediation"]["tool"] == "hai_recontract"
+
+
+def test_authorize_session_rejects_capability_outside_vocabulary(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    denied = plane.authorize_session(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        agent_identity="composer",
+        role="builder",
+        contribution="write tests",
+        expected_result="green",
+        duration_minutes=30,
+        criterion_ids=["dc-1"],
+        capabilities=["read", "deploy"],
+    )
+    assert denied["ok"] is False
+    assert denied["reason"] == "requested_capability_unknown"
+    assert "deploy" in denied["message"]
+
+
+def test_recontract_cannot_keep_capabilities_outside_vocabulary(plane: ControlPlane, project: Path) -> None:
+    opened = _open(plane, project)
+    _break_stored_capabilities(plane, opened["mission_id"], opened["contract_version"])
+    r = plane.recontract(
+        mission_id=opened["mission_id"],
+        contract_version=opened["contract_version"],
+        reason="rename objective",
+        changes={"objective": "renamed objective"},
+        owner_ack=True,
+    )
+    assert r["ok"] is False
+    assert r["error"] == "invalid_args"
+    assert r["clause"] == "constraints.capabilities"
+    assert "capabilities" in r["next_action"]
+    assert plane.mission.load_contract(opened["mission_id"], 2) is None
+
+
 def test_second_active_mission_denied(plane: ControlPlane, project: Path) -> None:
     first = _open(plane, project)
     second = _open(plane, project)

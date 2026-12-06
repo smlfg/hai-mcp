@@ -28,6 +28,10 @@ from hai_mcp.storage import read_json, write_json
 SENSITIVE_TRACE_ACTIONS = frozenset(
     {"commit", "push", "deploy", "delete", "secrets", "force_push", "rm_rf"}
 )
+# The capability vocabulary a contract may grant. A capability outside this set can
+# never be honoured by a session lease, so it must never reach a stored contract.
+KNOWN_CAPABILITIES = ("read", "write", "test")
+KNOWN_CAPABILITY_SET = frozenset(KNOWN_CAPABILITIES)
 VAGUE_OBJECTIVE_PATTERNS = (
     re.compile(r"^\s*an?\s+hai\s+arbeiten\s*$", re.I),
     re.compile(r"^\s*everything\s*$", re.I),
@@ -93,6 +97,84 @@ def _normalize_criteria(raw: list[Any] | None) -> tuple[list[dict[str, Any]], li
     if not out:
         issues.append("done_criteria must contain at least one criterion")
     return out, issues
+
+
+def _normalize_capabilities(raw: Any) -> tuple[list[str], list[str]]:
+    """Validate a contract capability list against the known vocabulary.
+
+    A contract whose capability set cannot satisfy a session lease must never be
+    reported as validated: an empty list and every capability outside read/write/test
+    are validation issues.
+    """
+    if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
+        return [], ["capabilities must be a list of known capabilities (read, write, test)"]
+    capabilities = [str(c).strip() for c in raw if str(c).strip()]
+    if not capabilities:
+        return [], ["capabilities must not be empty; known capabilities are: read, write, test"]
+    issues: list[str] = []
+    unknown = sorted({c for c in capabilities if c not in KNOWN_CAPABILITY_SET})
+    if unknown:
+        issues.append(
+            "capability is not in the known vocabulary (read, write, test): " + ", ".join(unknown)
+        )
+    if not any(c in KNOWN_CAPABILITY_SET for c in capabilities):
+        issues.append("capabilities must contain at least one known capability (read, write, test)")
+    return capabilities, issues
+
+
+def _capability_denial(
+    *,
+    mission_id: str,
+    version: int,
+    contract: dict[str, Any],
+    requested: list[str],
+    allowed: list[str],
+    message: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Deny a lease and point at the repairable contract state.
+
+    The stored contract is what has to be repaired, so the denial names the stored
+    capabilities and carries the exact recontract payload that widens them.
+    """
+    constraints = dict(contract.get("constraints") or {})
+    repair_caps = [c for c in KNOWN_CAPABILITIES if c in requested] or list(KNOWN_CAPABILITIES)
+    if reason == "requested_capability_unknown":
+        next_action = (
+            "request only capabilities from the known vocabulary "
+            f"({', '.join(KNOWN_CAPABILITIES)}); contract v{version} of mission "
+            f"{mission_id} stores {allowed or '[]'}"
+        )
+    else:
+        next_action = (
+            f"contract v{version} of mission {mission_id} stores capabilities "
+            f"{allowed or '[]'}; repair it with hai_recontract "
+            f"(constraints.capabilities = {repair_caps}, owner gate required) "
+            "and request the session lease again"
+        )
+    denial: dict[str, Any] = {
+        "ok": False,
+        "status": "denied",
+        "error": "invalid_args",
+        "message": message,
+        "clause": "constraints.capabilities",
+        "reason": reason,
+        "requested_capabilities": requested,
+        "contract_capabilities": allowed,
+        "known_capabilities": list(KNOWN_CAPABILITIES),
+        "next_action": next_action,
+        "remediation": {
+            "tool": "hai_recontract",
+            "mission_id": mission_id,
+            "contract_version": version,
+            "reason": "repair constraints.capabilities on the stored contract",
+            "changes": {"constraints": {**constraints, "capabilities": repair_caps}},
+            "owner_gate_required": True,
+        },
+    }
+    if reason == "requested_capabilities_not_allowed":
+        denial["missing_capabilities"] = sorted(set(requested) - set(allowed))
+    return denial
 
 
 @dataclass
@@ -335,7 +417,11 @@ class MissionEngine:
         for ap in allowed_paths:
             if ap.startswith("/") or ap.startswith("~") or ap.startswith("\\") or ".." in ap or "\x00" in ap:
                 issues.append(f"allowed_paths entry must be a safe relative prefix: {ap}")
-        capabilities = [str(c).strip() for c in constraints.get("capabilities", ["read", "write", "test"]) if str(c).strip()]
+        if "capabilities" in constraints:
+            capabilities, cap_issues = _normalize_capabilities(constraints.get("capabilities"))
+            issues.extend(cap_issues)
+        else:
+            capabilities = list(KNOWN_CAPABILITIES)
         max_parallel, mp_err = strict_constraint_max_parallel(constraints.get("max_parallel_sessions", 1))
         if mp_err:
             issues.append(mp_err["message"])
@@ -850,16 +936,56 @@ class MissionEngine:
                 }
 
             duration = max(1, min(duration_raw, 24 * 60))
-            granted_caps = [str(c).strip() for c in (capabilities or []) if str(c).strip()]
-            allowed_caps = set(contract.get("constraints", {}).get("capabilities", []))
-            if granted_caps and not set(granted_caps).issubset(allowed_caps):
+            if capabilities is not None and not isinstance(capabilities, list):
                 return {
                     "ok": False,
                     "status": "denied",
                     "error": "invalid_args",
-                    "message": "requested capabilities exceed contract allowances",
-                    "clause": "constraints.capabilities",
+                    "message": "capabilities must be a list of strings",
+                    "clause": "authorize_session.capabilities",
                 }
+            granted_caps = [str(c).strip() for c in (capabilities or []) if str(c).strip()]
+            contract_caps = contract.get("constraints", {}).get("capabilities") or []
+            if not isinstance(contract_caps, list):
+                contract_caps = []
+            allowed_caps = {str(c).strip() for c in contract_caps if str(c).strip()}
+            unknown_requested = sorted({c for c in granted_caps if c not in KNOWN_CAPABILITY_SET})
+            if unknown_requested:
+                return _capability_denial(
+                    mission_id=mission_id,
+                    version=version,
+                    contract=contract,
+                    requested=granted_caps,
+                    allowed=sorted(allowed_caps),
+                    message=(
+                        "requested capabilities are not in the known vocabulary "
+                        f"({', '.join(KNOWN_CAPABILITIES)}): {', '.join(unknown_requested)}"
+                    ),
+                    reason="requested_capability_unknown",
+                )
+            if granted_caps and not set(granted_caps).issubset(allowed_caps):
+                return _capability_denial(
+                    mission_id=mission_id,
+                    version=version,
+                    contract=contract,
+                    requested=granted_caps,
+                    allowed=sorted(allowed_caps),
+                    message="requested capabilities exceed contract allowances",
+                    reason="requested_capabilities_not_allowed",
+                )
+            if not allowed_caps & KNOWN_CAPABILITY_SET:
+                return _capability_denial(
+                    mission_id=mission_id,
+                    version=version,
+                    contract=contract,
+                    requested=granted_caps,
+                    allowed=sorted(allowed_caps),
+                    message=(
+                        "contract capabilities cannot satisfy any session lease "
+                        f"(known vocabulary: {', '.join(KNOWN_CAPABILITIES)})"
+                    ),
+                    reason="contract_capabilities_unsatisfiable",
+                )
 
             contract_project_id = self._contract_project_id(contract)
             lease_device_id: str | None = None
@@ -1332,12 +1458,20 @@ class MissionEngine:
             owner=str(old_owner or ""),
         )
         if validation == "review_required":
-            return None, {
+            failure: dict[str, Any] = {
                 "ok": False,
                 "error": "invalid_args",
                 "message": "recontract candidate failed contract validation",
                 "issues": issues,
             }
+            if any("capabilit" in issue for issue in issues):
+                failure["clause"] = "constraints.capabilities"
+                failure["next_action"] = (
+                    "the stored contract carries capabilities outside the known vocabulary "
+                    "(read, write, test); set changes.constraints.capabilities to a known list "
+                    "in the same recontract to repair it"
+                )
+            return None, failure
 
         candidate.update(body)
         candidate["mission_id"] = old_contract["mission_id"]

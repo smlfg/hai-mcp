@@ -367,6 +367,38 @@ def test_stdio_recontract_owner_ack_integer_fails_closed(tmp_path: Path) -> None
     asyncio.run(_run())
 
 
+def test_stdio_open_mission_rejects_capability_outside_vocabulary(tmp_path: Path) -> None:
+    """A free-form constraints object must not smuggle an unusable capability set."""
+
+    async def _run() -> None:
+        project, params = await _with_stdio(tmp_path)
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                rejected = await _call(
+                    session,
+                    "hai_open_mission",
+                    {
+                        "objective": "Boundary capability probe mission",
+                        "artifact": "tests/test_stdio_boundary_coercion.py green",
+                        "done_criteria": [
+                            {"id": "dc-1", "description": "capability vocabulary is enforced"}
+                        ],
+                        "owner": "samuel",
+                        "constraints": {
+                            "project_path": str(project),
+                            "allowed_paths": ["item"],
+                            "capabilities": ["item"],
+                        },
+                    },
+                )
+                assert rejected["ok"] is False
+                assert rejected["error"] == "review_required"
+                assert any("capabilit" in issue for issue in rejected["issues"])
+
+    asyncio.run(_run())
+
+
 def test_stdio_close_mission_owner_ack_integer_fails_closed(tmp_path: Path) -> None:
     """JSON owner_ack: 1 on hai_close_mission abandon must not close mission."""
 

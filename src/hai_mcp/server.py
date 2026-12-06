@@ -292,7 +292,12 @@ def hai_open_mission(
     ] = None,
     constraints: Annotated[
         dict[str, Any] | None,
-        Field(description="Optional constraint map, e.g. allowed_paths, capabilities, max_parallel_sessions."),
+        Field(
+            description=(
+                "Optional constraint map: allowed_paths, capabilities (read, write, test), "
+                "max_parallel_sessions. A capability outside that vocabulary is rejected."
+            )
+        ),
     ] = None,
     supersede_orphan: Annotated[
         StrictBool,
@@ -316,6 +321,9 @@ def hai_open_mission(
     fast-start wrapper, or hai_proof / hai_close_mission to finish the mission. An orphaned
     active mission can be superseded with supersede_orphan=true and a reason under the owner
     gate. Purely additive when no mission is active; returns JSON with ok or error.
+
+    Contract capabilities must stay inside the known vocabulary (read, write, test); an empty
+    or unknown capability set is rejected with review_required instead of a validated contract.
     """
     return _json(
         get_control_plane().open_mission(
@@ -354,7 +362,13 @@ def hai_authorize_session(
         list[str], Field(description="Contract criterion ids this session may work on.")
     ],
     capabilities: Annotated[
-        list[str] | None, Field(description="Optional capabilities requested for the session.")
+        list[str] | None,
+        Field(
+            description=(
+                "Optional capabilities requested for the session; must be inside the contract "
+                "allowances and the known vocabulary (read, write, test)."
+            )
+        ),
     ] = None,
     device_id: Annotated[
         str | None,
@@ -689,7 +703,12 @@ def hai_mission_start(
     ] = None,
     constraints: Annotated[
         dict[str, Any] | None,
-        Field(description="Optional constraint map; time_limit_hours is merged into it."),
+        Field(
+            description=(
+                "Optional constraint map; time_limit_hours is merged into it. Capabilities must "
+                "stay inside the known vocabulary (read, write, test)."
+            )
+        ),
     ] = None,
 ) -> str:
     """Fast-start a mission from problem, artifact, and optional time limit.
