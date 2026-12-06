@@ -21,9 +21,9 @@
 | `hai_accept_next_step` | NEXT_STEP.md | **owner gate**: one-time code from the owner channel, or Touch ID on macOS, bound to the body (`ack_legacy`: owner_ack=true + reason) |
 | `hai_checkpoint` | history/checkpoints | none |
 | `hai_recover` | no (read + advice) | none |
-| `hai_open_mission` | mission + contract v1 | valid finite contract; no second active mission. Orphaned active mission (no valid lease): `supersede_orphan=true` + reason abandons it under the **owner gate**, then opens |
+| `hai_open_mission` | mission + contract v1 | valid finite contract; contract capabilities must stay inside the known vocabulary (read, write, test), an empty or unknown capability set is rejected with `review_required`; no second active mission. Orphaned active mission (no valid lease): `supersede_orphan=true` + reason abandons it under the **owner gate**, then opens |
 | `hai_bind_project` | mount table | **owner_ack=true + reason** |
-| `hai_authorize_session` | session lease | active mission; current contract version; capacity |
+| `hai_authorize_session` | session lease | active mission; current contract version; capacity; requested capabilities inside the contract allowances (read, write, test) — otherwise denied with a repair hint that names the stored contract and the `hai_recontract` payload that repairs it |
 | `hai_get_contract` | no | valid non-expired session lease |
 | `hai_check_activity` | audit only | valid session lease |
 | `hai_park_item` | parking record | rationale required; no execution right |
