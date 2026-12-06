@@ -431,6 +431,47 @@ def hai_get_contract(
     """
     return _json(get_control_plane().get_contract(session_id))
 
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+    )
+)
+def hai_pretooluse_gate(
+    harness_session_id: Annotated[
+        str,
+        Field(description="Harness session id of the calling agent session (Claude Code or Codex)."),
+    ],
+    target_paths: Annotated[
+        list[str] | None,
+        Field(description="Paths the tool call would write; empty when no path is resolvable."),
+    ] = None,
+    tool_name: Annotated[
+        str | None,
+        Field(description="Name of the harness tool call that triggered the gate."),
+    ] = None,
+    cwd: Annotated[
+        str | None,
+        Field(description="Working directory of the calling session."),
+    ] = None,
+) -> str:
+    """Decide whether a harness tool call may write, before the call happens.
+
+    Use this from a PreToolUse hook (hai hook-pretooluse) to ask the control plane
+    whether the calling session may write; use hai_get_contract instead to read the
+    contract of a lease. Read-only and fail closed: without a valid lease for this
+    session, or with a target outside the leased scope, the decision is deny.
+    Returns JSON with ok, decision, reason, and error.
+    """
+    return _json(
+        get_control_plane().pretooluse_gate(
+            harness_session_id=harness_session_id,
+            target_paths=target_paths or [],
+            tool_name=tool_name or "",
+            cwd=cwd,
+        )
+    )
+
+
 
 @mcp.tool(
     annotations=ToolAnnotations(

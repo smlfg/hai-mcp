@@ -531,6 +531,20 @@ class ControlPlane:
     def get_contract(self, session_id: str) -> dict[str, Any]:
         return self.mission.get_contract(session_id)
 
+    def pretooluse_gate(
+        self,
+        harness_session_id: str,
+        target_paths: list[str] | None = None,
+        tool_name: str = "",
+        cwd: str | None = None,
+    ) -> dict[str, Any]:
+        return self.mission.pretooluse_gate(
+            harness_session_id=harness_session_id,
+            target_paths=target_paths,
+            tool_name=tool_name,
+            cwd=cwd,
+        )
+
     def check_activity(
         self,
         session_id: str,

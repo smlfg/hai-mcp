@@ -13,6 +13,7 @@ from typing import Any
 
 from hai_mcp.boundary import strict_constraint_max_parallel, strict_int, strict_optional_time_limit_hours
 from hai_mcp.config import Config, ensure_hai_home
+from hai_mcp.hook_gate import harness_key
 from hai_mcp.ids import (
     IdentifierError,
     require_mission_id,
@@ -1008,6 +1009,160 @@ class MissionEngine:
             "contract": contract,
             "done_criteria": contract.get("done_criteria", []),
             "non_goals": contract.get("non_goals", []),
+        }
+
+    def pretooluse_gate(
+        self,
+        harness_session_id: str,
+        target_paths: list[str] | None = None,
+        tool_name: str = "",
+        cwd: str | None = None,
+    ) -> dict[str, Any]:
+        """Decide whether a harness tool call may write.
+
+        Fail closed. The lease of the *calling* harness session decides:
+        without a valid lease the call is denied, and a write target outside
+        the leased scope is denied as well.
+        """
+        session_key = str(harness_session_id or "").strip()
+        key = harness_key(session_key)
+        active = self.load_active_pointer()
+        mission_id = str(active.get("mission_id") or "")
+        contract = self.current_contract(mission_id) if mission_id else None
+        constraints = (contract or {}).get("constraints", {})
+        base: dict[str, Any] = {
+            "ok": True,
+            "decision": "deny",
+            "harness_session_id": session_key,
+            "harness_id": key,
+            "tool_name": str(tool_name or ""),
+            "cwd": str(cwd) if cwd else None,
+            "mission_id": mission_id or None,
+            "contract_version": (contract or {}).get("contract_version"),
+            "session_id": None,
+            "allowed_paths": list(constraints.get("allowed_paths", [])),
+            "project_root": None,
+        }
+
+        if not session_key:
+            return {
+                **base,
+                "error": "invalid_args",
+                "reason": (
+                    "HAI-MCP blocked this write: the harness sent no session id, so no "
+                    "lease can be bound to this call. Blocked fail closed."
+                ),
+            }
+
+        leases: list[dict[str, Any]] = []
+        if mission_id:
+            for session in self.list_sessions(mission_id):
+                if str(session.get("harness_id") or "") == key:
+                    leases.append(session)
+
+        if mission_id:
+            authorize_hint = (
+                "Call hai_authorize_session(mission_id='"
+                + mission_id
+                + "', contract_version="
+                + str(base["contract_version"])
+                + ", harness_id='"
+                + key
+                + "', ...) first."
+            )
+        else:
+            authorize_hint = "Open a mission (hai_open_mission) and authorize a session first."
+
+        if not leases:
+            return {
+                **base,
+                "error": "no_active_lease",
+                "reason": (
+                    "HAI-MCP blocked this write: no active lease is bound to this session "
+                    "(harness_id '" + key + "'). " + authorize_hint + " The write stays "
+                    "blocked until the lease exists (fail closed)."
+                ),
+            }
+
+        if len(leases) > 1:
+            return {
+                **base,
+                "error": "ambiguous_lease",
+                "reason": (
+                    "HAI-MCP blocked this write: more than one lease is bound to this "
+                    "session (harness_id '" + key + "'). Revoke the stale lease, then "
+                    "retry. Blocked fail closed."
+                ),
+            }
+
+        session = leases[0]
+        expires_at = session.get("expires_at")
+        if expires_at and _utc_now() > str(expires_at):
+            # Checked here so the gate stays read-only: _session_valid would
+            # rewrite the lease record when it marks an expired lease.
+            return {
+                **base,
+                "session_id": session.get("session_id"),
+                "error": "lease_expired",
+                "reason": (
+                    "HAI-MCP blocked this write: the lease of this session expired at "
+                    + str(expires_at) + ". " + authorize_hint
+                    + " The write stays blocked (fail closed)."
+                ),
+            }
+
+        ok, code, message = self._session_valid(session, contract, audit_expiry=False)
+        if not ok:
+            return {
+                **base,
+                "session_id": session.get("session_id"),
+                "error": code,
+                "reason": (
+                    "HAI-MCP blocked this write: the lease of this session is not valid "
+                    + "(" + code + ": " + message + "). " + authorize_hint
+                    + " The write stays blocked (fail closed)."
+                ),
+            }
+
+        root, root_err = self._resolve_project_root(contract, session=session)
+        scoped: dict[str, Any] = {
+            **base,
+            "session_id": session.get("session_id"),
+            "project_root": str(root) if root else None,
+        }
+        if root_err:
+            return {
+                **scoped,
+                "error": str(root_err.get("error", "device_mount_required")),
+                "reason": (
+                    "HAI-MCP blocked this write: the leased scope cannot be resolved ("
+                    + str(root_err.get("message")) + "). The write stays blocked (fail closed)."
+                ),
+            }
+
+        for raw_path in target_paths or []:
+            allowed, _why = self._path_allowed(contract, str(raw_path), session)
+            if not allowed:
+                return {
+                    **scoped,
+                    "error": "path_outside_allowed",
+                    "reason": (
+                        "HAI-MCP blocked this write: the target " + str(raw_path)
+                        + " is outside the leased scope (project root "
+                        + str(scoped["project_root"]) + ", allowed prefixes: "
+                        + str(scoped["allowed_paths"] or ["(project root)"])
+                        + "). The write stays blocked (fail closed)."
+                    ),
+                }
+
+        return {
+            **scoped,
+            "decision": "allow",
+            "error": None,
+            "reason": (
+                "Lease " + str(session.get("session_id")) + " on mission " + mission_id
+                + " covers this write (harness_id '" + key + "')."
+            ),
         }
 
     def _matches_non_goal(self, text: str, non_goals: list[str]) -> str | None:
