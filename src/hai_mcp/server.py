@@ -87,6 +87,93 @@ def hai_status(
         readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
     )
 )
+def hai_preflight(
+    mission_id: Annotated[
+        str | None,
+        Field(description="Mission to check; defaults to the mission that currently holds the slot."),
+    ] = None,
+    contract_version: Annotated[
+        StrictInt | None,
+        Field(description="Expected contract version; a stale version is reported as a blocker."),
+    ] = None,
+    agent_identity: Annotated[
+        str | None, Field(description="Identity of the worker that should get the lease.")
+    ] = None,
+    role: Annotated[
+        str | None, Field(description="Role of the worker, for example writer or tester.")
+    ] = None,
+    contribution: Annotated[
+        str | None, Field(description="What the worker contributes to the mission.")
+    ] = None,
+    expected_result: Annotated[
+        str | None, Field(description="What the worker has to deliver.")
+    ] = None,
+    duration_minutes: Annotated[
+        StrictInt | None, Field(description="Requested lease duration in minutes.")
+    ] = None,
+    criterion_ids: Annotated[
+        list[str] | None, Field(description="Done criteria the worker will work on.")
+    ] = None,
+    capabilities: Annotated[
+        list[str] | None, Field(description="Capabilities the worker needs.")
+    ] = None,
+    device_id: Annotated[
+        str | None,
+        Field(description="Device that runs the worker; required for contracts with project_id."),
+    ] = None,
+    harness_id: Annotated[
+        str | None, Field(description="Harness identity of the worker.")
+    ] = None,
+    worker_command: Annotated[
+        str | None,
+        Field(description="Worker binary that must be resolvable on PATH; it is never started."),
+    ] = None,
+    worktree_path: Annotated[
+        str | None, Field(description="Sandbox root the worker runs in.")
+    ] = None,
+    reference_paths: Annotated[
+        list[str] | None, Field(description="Input paths the worker has to read.")
+    ] = None,
+    worker_flags: Annotated[
+        list[str] | None,
+        Field(description="Flags the worker is started with; weakening flags are named, never removed."),
+    ] = None,
+) -> str:
+    """Check read-only whether the intended work step can run, and who has to act.
+
+    Use this before a worker fan-out. It returns one readiness value - ready,
+    owner_decision_required or environment_blocked - plus the concrete next action. HAI
+    authorization and external worker executability are checked separately, so a granted
+    lease is never mistaken for an executable worker. Read-only. Returns JSON with ok,
+    readiness, hai_authorization, worker_environment, audit, owner_decision, blockers and
+    next_action.
+    """
+    return _json(
+        get_control_plane().preflight(
+            mission_id=mission_id,
+            contract_version=contract_version,
+            agent_identity=agent_identity,
+            role=role,
+            contribution=contribution,
+            expected_result=expected_result,
+            duration_minutes=duration_minutes,
+            criterion_ids=criterion_ids,
+            capabilities=capabilities,
+            device_id=device_id,
+            harness_id=harness_id,
+            worker_command=worker_command,
+            worktree_path=worktree_path,
+            reference_paths=reference_paths,
+            worker_flags=worker_flags,
+        )
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
+    )
+)
 def hai_get_next_step(
     project_path: Annotated[
         str, Field(description="Project directory whose canonical NEXT_STEP.md should be read.")

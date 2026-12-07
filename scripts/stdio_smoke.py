@@ -27,6 +27,7 @@ EXPECTED_TOOLS = frozenset(
     {
         "hai_health",
         "hai_status",
+        "hai_preflight",
         "hai_get_next_step",
         "hai_read_artifacts",
         "hai_park",

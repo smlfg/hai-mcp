@@ -1763,6 +1763,26 @@ class MissionEngine:
     def list_audit_ids(self) -> list[str]:
         return sorted(p.stem for p in self.audit_dir.glob("A-*.json"))
 
+    def read_audit_events(self, limit: int | None = None) -> list[dict[str, Any]]:
+        """Read-only view of the audit chain, oldest first.
+
+        Never writes and never triggers the lease expiry bookkeeping.
+        """
+        events: list[dict[str, Any]] = []
+        if not self.audit_dir.is_dir():
+            return events
+        for path in self.audit_dir.glob("A-*.json"):
+            try:
+                data = read_json(path, None)
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                events.append(data)
+        events.sort(key=lambda e: (int(e.get("seq") or 0), str(e.get("event_id") or "")))
+        if limit is not None and limit >= 0:
+            events = events[-limit:]
+        return events
+
     def mission_lease_state(self, mission_id: str) -> dict[str, Any]:
         """Read-only lease state of a mission.
 
@@ -1828,3 +1848,71 @@ class MissionEngine:
             "revoked_leases": revoked,
             "session_count": len(sessions),
         }
+
+    def audit_mission_closure(self, mission_id: str | None = None) -> dict[str, Any]:
+        """Read-only: where did the authorization of the last mission switch come from?
+
+        Missing evidence is reported as unknown - never as an accusation of a bypass.
+        """
+        events = self.read_audit_events()
+        closures = [
+            event
+            for event in events
+            if event.get("event_type") in ("mission_abandoned", "mission_completed")
+            and (mission_id is None or event.get("mission_id") == mission_id)
+        ]
+        if not closures:
+            return {
+                "mission_id": mission_id,
+                "closure": None,
+                "owner_gate_evidence": "unknown",
+                "reason_recorded": "unknown",
+                "source": "none",
+                "note": "no mission closure event found in the audit trail",
+                "next_action": "nothing to audit; continue with the mission that is active",
+            }
+        event = closures[-1]
+        event_type = str(event.get("event_type"))
+        closure = "abandoned" if event_type == "mission_abandoned" else "completed"
+        raw_gate = event.get("owner_gate")
+        gate = raw_gate if isinstance(raw_gate, dict) else None
+        reason = event.get("reason") or event.get("outcome_summary")
+        if closure == "completed":
+            evidence = "not_required"
+            note = "completion is bound to verified evidence per done criterion, not to an owner gate"
+        elif gate is None:
+            evidence = "missing"
+            note = (
+                "the closure event carries no owner-gate record; the authorization source "
+                "is unknown (missing evidence is not a proven bypass)"
+            )
+        elif str(gate.get("gate")) == "ack_legacy":
+            evidence = "self_asserted"
+            note = (
+                "the closure was authorized by the client's own owner_ack flag "
+                "(honor system, no independent proof)"
+            )
+        else:
+            challenge_id = gate.get("challenge_id")
+            passed = any(
+                other.get("event_type") == "owner_gate_passed"
+                and other.get("challenge_id") == challenge_id
+                for other in events
+            )
+            evidence = "verified" if passed else "unverified"
+            note = (
+                "the owner challenge was consumed out of band and the audit trail records the pass"
+                if passed
+                else "the closure names an owner challenge that the audit trail does not record as passed"
+            )
+        return {
+            "mission_id": event.get("mission_id"),
+            "closure": closure,
+            "owner_gate_evidence": evidence,
+            "reason_recorded": bool(reason),
+            "audit_event_id": event.get("event_id"),
+            "source": event_type,
+            "gate": gate,
+            "note": note,
+        }
+

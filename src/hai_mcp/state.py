@@ -22,6 +22,12 @@ from hai_mcp.paths import (
     ensure_artifact_dir,
     require_project_path,
 )
+from hai_mcp.preflight import (
+    BLOCKER,
+    decide_readiness,
+    environment_report,
+    finding,
+)
 from hai_mcp.storage import atomic_write_text, read_json, write_json
 
 ARTIFACT_NAMES = [
@@ -1031,3 +1037,494 @@ class ControlPlane:
                 "owner_gate": self.mission.owner_gate.describe(),
             },
         }
+
+
+    def preflight(
+        self,
+        *,
+        mission_id: str | None = None,
+        contract_version: Any = None,
+        agent_identity: str | None = None,
+        role: str | None = None,
+        contribution: str | None = None,
+        expected_result: str | None = None,
+        duration_minutes: Any = None,
+        criterion_ids: list[str] | None = None,
+        capabilities: list[str] | None = None,
+        device_id: str | None = None,
+        harness_id: str | None = None,
+        worker_command: str | None = None,
+        worktree_path: str | None = None,
+        reference_paths: list[str] | None = None,
+        worker_flags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Read-only: may the intended work step run, and who has to act?
+
+        HAI authorization and external worker executability are checked separately, so a
+        granted lease is never mistaken for an executable worker. The result is one
+        readiness value - ready, owner_decision_required or environment_blocked - plus
+        the concrete next action and, when needed, exactly one owner decision.
+        """
+        lease_fields: dict[str, Any] = {
+            "agent_identity": agent_identity,
+            "role": role,
+            "contribution": contribution,
+            "expected_result": expected_result,
+            "duration_minutes": duration_minutes,
+            "criterion_ids": criterion_ids,
+        }
+        provided = {key for key, value in lease_fields.items() if value not in (None, "", [])}
+        lease_intent = bool(provided)
+        if lease_intent and provided != set(lease_fields):
+            missing = sorted(set(lease_fields) - provided)
+            return {
+                "ok": False,
+                "error": "invalid_args",
+                "message": "incomplete lease intent; missing: " + ", ".join(missing),
+                "required_lease_fields": sorted(lease_fields),
+            }
+        duration: int | None = None
+        wanted_criteria: list[str] = []
+        if lease_intent:
+            for name in ("agent_identity", "role", "contribution", "expected_result"):
+                if not str(lease_fields[name]).strip():
+                    return {
+                        "ok": False,
+                        "error": "invalid_args",
+                        "message": f"{name} is required for a lease request",
+                    }
+            duration, dur_err = strict_int(duration_minutes, "duration_minutes", min_value=1)
+            if dur_err:
+                return dur_err
+            assert duration is not None
+            wanted_criteria = [str(c).strip() for c in (criterion_ids or []) if str(c).strip()]
+            if not wanted_criteria:
+                return {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": "criterion_ids must reference at least one done criterion",
+                }
+
+        explicit_target = bool(mission_id)
+        target_id = str(mission_id).strip() if mission_id else None
+        if target_id:
+            id_ok, id_msg = validate_mission_id(target_id)
+            if not id_ok:
+                return {"ok": False, "error": "invalid_args", "message": id_msg}
+        pointer = self.mission.load_active_pointer()
+        pointer_id = (
+            str(pointer["mission_id"])
+            if pointer.get("status") == "active" and pointer.get("mission_id")
+            else None
+        )
+        if target_id is None:
+            target_id = pointer_id
+        meta = self.mission.load_mission_meta(target_id) if target_id else None
+        if target_id and meta is None:
+            return {
+                "ok": False,
+                "error": "invalid_args",
+                "message": f"mission not found: {target_id}",
+            }
+
+        findings: list[dict[str, Any]] = []
+        owner_decision: dict[str, Any] | None = None
+        hai_blocked = False
+        version: int | None = None
+        contract: dict[str, Any] = {}
+        lease_state: dict[str, Any] = {}
+
+        if target_id is None:
+            hai_authorization: dict[str, Any] = {
+                "status": "ready",
+                "mission_id": None,
+                "mission_state": "none",
+                "contract_version": None,
+                "lease_intent": "not_requested",
+                "owner_gate": {"required": False},
+                "findings": [],
+                "note": "the mission slot is free; opening a mission needs no owner gate",
+            }
+        else:
+            status = str(meta.get("status"))
+            contract = self.mission.current_contract(target_id) or {}
+            current_version = int(meta.get("current_version", 0))
+            lease_state = self.mission.mission_lease_state(target_id)
+            if status != "active":
+                hai_blocked = True
+                findings.append(
+                    finding(
+                        "mission_not_active",
+                        BLOCKER,
+                        f"mission {target_id} is {status}, not active",
+                        remedy=(
+                            "open a new mission for the intended work: "
+                            "hai_open_mission(objective=..., artifact=..., done_criteria=[...], "
+                            "constraints={...}, owner=...)"
+                        ),
+                    )
+                )
+            else:
+                if pointer_id != target_id:
+                    hai_blocked = True
+                    findings.append(
+                        finding(
+                            "mission_not_the_active_mission",
+                            BLOCKER,
+                            f"mission {target_id} is not the mission in the slot ({pointer_id})",
+                            remedy="close or supersede the mission in the slot first",
+                        )
+                    )
+                version = current_version
+                if contract_version is not None:
+                    wanted, ver_err = strict_int(contract_version, "contract_version", min_value=1)
+                    if ver_err:
+                        return ver_err
+                    if wanted != current_version:
+                        hai_blocked = True
+                        findings.append(
+                            finding(
+                                "contract_version_mismatch",
+                                BLOCKER,
+                                (
+                                    f"contract version {wanted} is stale; the mission is at "
+                                    f"version {current_version}"
+                                ),
+                                remedy=(
+                                    f"work against contract version {current_version}; a "
+                                    "recontract is owner-gated"
+                                ),
+                            )
+                        )
+                if lease_intent:
+                    valid_ids = {str(c.get("id")) for c in contract.get("done_criteria", [])}
+                    unknown = [cid for cid in wanted_criteria if cid not in valid_ids]
+                    if unknown:
+                        hai_blocked = True
+                        findings.append(
+                            finding(
+                                "criterion_not_in_contract",
+                                BLOCKER,
+                                "criterion ids not part of the contract: " + ", ".join(unknown),
+                                remedy="pick a done criterion of the current contract",
+                                criterion_ids=unknown,
+                            )
+                        )
+                    allowed_caps = {
+                        str(c) for c in contract.get("constraints", {}).get("capabilities", [])
+                    }
+                    wanted_caps = {str(c).strip() for c in (capabilities or []) if str(c).strip()}
+                    if wanted_caps and not wanted_caps.issubset(allowed_caps):
+                        hai_blocked = True
+                        missing_caps = sorted(wanted_caps - allowed_caps)
+                        owner_decision = {
+                            "gate": self.cfg.owner_gate,
+                            "action": "recontract",
+                            "question": (
+                                "May the mission contract be recontracted so the worker gets "
+                                + ", ".join(missing_caps)
+                                + "?"
+                            ),
+                            "effect": (
+                                "a new contract version is created and every existing lease "
+                                "is revoked"
+                            ),
+                            "call": {
+                                "tool": "hai_recontract",
+                                "arguments": {
+                                    "mission_id": target_id,
+                                    "contract_version": current_version,
+                                    "reason": "<why the capability is needed>",
+                                    "changes": {
+                                        "constraints": {"capabilities": sorted(wanted_caps)}
+                                    },
+                                },
+                                "note": (
+                                    "the owner code from the owner channel is passed as owner_code"
+                                ),
+                            },
+                        }
+                        findings.append(
+                            finding(
+                                "capabilities_exceed_contract",
+                                BLOCKER,
+                                "requested capabilities exceed the contract: "
+                                + ", ".join(missing_caps),
+                                remedy="the owner decides whether the contract is recontracted",
+                                owner_decision_required=True,
+                                capabilities=missing_caps,
+                            )
+                        )
+                    max_parallel = int(
+                        contract.get("constraints", {}).get("max_parallel_sessions", 1)
+                    )
+                    in_use = len(lease_state.get("valid_leases", []))
+                    if in_use >= max_parallel:
+                        hai_blocked = True
+                        findings.append(
+                            finding(
+                                "parallel_session_denied",
+                                BLOCKER,
+                                (
+                                    f"max_parallel_sessions={max_parallel} is already reached "
+                                    f"({in_use} valid lease(s))"
+                                ),
+                                remedy=(
+                                    "let the running lease finish, or let the owner approve a "
+                                    "recontract that raises max_parallel_sessions"
+                                ),
+                            )
+                        )
+                    project_id = contract.get("constraints", {}).get("project_id")
+                    if project_id:
+                        if not device_id:
+                            hai_blocked = True
+                            findings.append(
+                                finding(
+                                    "device_id_required",
+                                    BLOCKER,
+                                    "the contract has a project_id, so the worker needs a device_id",
+                                    remedy="pass the device_id of the machine that runs the worker",
+                                )
+                            )
+                        elif (
+                            ProjectStore(self.cfg.hai_home).get_mount_path(
+                                str(project_id), str(device_id)
+                            )
+                            is None
+                        ):
+                            hai_blocked = True
+                            owner_decision = {
+                                "gate": "owner_ack",
+                                "action": "bind_project",
+                                "question": (
+                                    f"May device {device_id} be bound to project {project_id}?"
+                                ),
+                                "effect": (
+                                    "the worker can resolve the project paths of the mission "
+                                    "on this device"
+                                ),
+                                "call": {
+                                    "tool": "hai_bind_project",
+                                    "arguments": {
+                                        "project_id": str(project_id),
+                                        "device_id": str(device_id),
+                                        "local_path": "<local path of the project on this device>",
+                                        "owner_ack": True,
+                                        "reason": "<why the mount is needed>",
+                                    },
+                                    "note": "hai_bind_project requires owner_ack=true plus a reason",
+                                },
+                            }
+                            findings.append(
+                                finding(
+                                    "device_mount_required",
+                                    BLOCKER,
+                                    f"no mount for device {device_id!r} and project {project_id!r}",
+                                    remedy="the owner binds the device mount",
+                                    owner_decision_required=True,
+                                )
+                            )
+                if (
+                    not explicit_target
+                    and not lease_intent
+                    and lease_state.get("lease_state") == "frozen"
+                ):
+                    # Nobody named a target and nobody asked for a lease: the orchestrator
+                    # wants to start the owner-prioritized work. The slot is held by a
+                    # frozen mission, so exactly one owner decision is needed.
+                    hai_blocked = True
+                    owner_decision = {
+                        "gate": self.cfg.owner_gate,
+                        "action": "abandon_mission",
+                        "question": (
+                            f"May the frozen mission {target_id} be abandoned so the "
+                            "owner-prioritized work can start?"
+                        ),
+                        "effect": (
+                            "the frozen mission is closed as abandoned and the new mission "
+                            "is opened in the same call"
+                        ),
+                        "call": {
+                            "tool": "hai_open_mission",
+                            "arguments": {
+                                "objective": "<the owner-prioritized objective>",
+                                "artifact": "<artifact>",
+                                "done_criteria": [
+                                    {"id": "dc-1", "description": "<description>"}
+                                ],
+                                "constraints": {"project_path": "<project path>"},
+                                "owner": "<owner>",
+                                "supersede_orphan": True,
+                                "supersede_reason": "<why the frozen mission is abandoned>",
+                            },
+                            "note": (
+                                "the owner code from the owner channel is passed as owner_code; "
+                                "HAI never abandons a mission on its own"
+                            ),
+                        },
+                    }
+                    findings.append(
+                        finding(
+                            "mission_slot_frozen",
+                            BLOCKER,
+                            (
+                                f"the mission slot holds the frozen mission {target_id} (no "
+                                "valid session lease); the owner-prioritized work cannot "
+                                "start until the owner decides about it"
+                            ),
+                            remedy=(
+                                "ask the owner once to abandon the frozen mission, or resume "
+                                "it with hai_authorize_session"
+                            ),
+                            owner_decision_required=True,
+                        )
+                    )
+            hai_authorization = {
+                "status": "blocked" if hai_blocked else "ready",
+                "mission_id": target_id,
+                "mission_state": (
+                    "live"
+                    if lease_state.get("lease_state") == "live"
+                    else ("frozen" if status == "active" else status)
+                ),
+                "contract_version": version,
+                "lease_intent": "checked" if lease_intent else "not_requested",
+                "lease": {
+                    "state": lease_state.get("lease_state", "none"),
+                    "valid_leases": lease_state.get("valid_leases", []),
+                    "max_parallel_sessions": int(
+                        contract.get("constraints", {}).get("max_parallel_sessions", 1)
+                    ),
+                },
+                "owner_gate": {
+                    "required": owner_decision is not None,
+                    "mode": self.cfg.owner_gate,
+                    "channel": self.cfg.owner_channel,
+                },
+                "findings": findings,
+            }
+
+        environment = environment_report(
+            worker_command=worker_command,
+            worktree_path=worktree_path,
+            reference_paths=reference_paths,
+            worker_flags=worker_flags,
+        )
+        readiness = decide_readiness(
+            owner_decision=owner_decision,
+            hai_blocked=hai_blocked,
+            environment_blocked=environment["status"] == "blocked",
+        )
+
+        audited_id = (
+            target_id
+            if target_id and meta and str(meta.get("status")) != "active"
+            else None
+        )
+        audit = self.mission.audit_mission_closure(audited_id)
+        audit["scope"] = "mission" if audited_id else "last_switch"
+
+        blockers = [
+            item
+            for item in list(hai_authorization.get("findings", []))
+            + list(environment.get("findings", []))
+            if item.get("severity") == BLOCKER
+        ]
+        next_action = self._preflight_next_action(
+            readiness=readiness,
+            environment=environment,
+            hai_authorization=hai_authorization,
+            owner_decision=owner_decision,
+            mission_id=target_id,
+            version=version,
+            lease_intent=lease_intent,
+            lease_call=(
+                {
+                    "mission_id": target_id,
+                    "contract_version": version,
+                    "agent_identity": agent_identity,
+                    "role": role,
+                    "contribution": contribution,
+                    "expected_result": expected_result,
+                    "duration_minutes": duration,
+                    "criterion_ids": wanted_criteria,
+                    "capabilities": (
+                        [str(c).strip() for c in capabilities if str(c).strip()]
+                        if capabilities
+                        else None
+                    ),
+                    "device_id": device_id,
+                    "harness_id": harness_id,
+                }
+                if lease_intent
+                else None
+            ),
+        )
+        return {
+            "ok": True,
+            "readiness": readiness,
+            "checked_at": _utc_now(),
+            "mission_id": target_id,
+            "hai_authorization": hai_authorization,
+            "worker_environment": environment,
+            "audit": audit,
+            "owner_decision": owner_decision,
+            "blockers": blockers,
+            "next_action": next_action,
+        }
+
+    def _preflight_next_action(
+        self,
+        *,
+        readiness: str,
+        environment: dict[str, Any],
+        hai_authorization: dict[str, Any],
+        owner_decision: dict[str, Any] | None,
+        mission_id: str | None,
+        version: int | None,
+        lease_intent: bool,
+        lease_call: dict[str, Any] | None,
+    ) -> str:
+        if readiness == "environment_blocked":
+            blocked = [c for c in environment.get("checks", []) if c.get("status") == "blocked"]
+            if blocked:
+                first = blocked[0]
+                detail = str(first.get("detail", ""))
+                remedy = str(first.get("remedy", "") or "")
+                return f"do not fan out yet: {detail}. {remedy}".strip()
+        if readiness == "owner_decision_required" and owner_decision:
+            call = owner_decision.get("call", {}) or {}
+            arguments = ", ".join(
+                f"{key}={value!r}" for key, value in (call.get("arguments") or {}).items()
+            )
+            return (
+                f"ask the owner once: {owner_decision.get('question')} "
+                f"then call {call.get('tool')}({arguments})"
+            )
+        if hai_authorization.get("status") == "blocked":
+            blockers = [
+                item
+                for item in hai_authorization.get("findings", [])
+                if item.get("severity") == BLOCKER
+            ]
+            if blockers:
+                first = blockers[0]
+                return str(first.get("remedy") or first.get("message"))
+        if lease_intent and lease_call:
+            arguments = ", ".join(
+                f"{key}={value!r}"
+                for key, value in lease_call.items()
+                if value is not None
+            )
+            return (
+                f"call hai_authorize_session({arguments}) and start the worker inside its "
+                "sandbox - no owner decision required"
+            )
+        return (
+            f"mission {mission_id} (contract v{version}) authorizes the work: call "
+            "hai_authorize_session with the worker identity, role, contribution, expected "
+            "result, duration and criterion ids, then start the worker - no owner decision "
+            "required"
+        )
+

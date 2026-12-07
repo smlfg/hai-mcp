@@ -9,6 +9,7 @@ from hai_mcp.server import mcp
 READ_ONLY_TOOLS = {
     "hai_health",
     "hai_status",
+    "hai_preflight",
     "hai_get_next_step",
     "hai_read_artifacts",
     "hai_recover",
