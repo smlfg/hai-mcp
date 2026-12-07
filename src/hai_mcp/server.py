@@ -71,10 +71,13 @@ def hai_status(
         str | None, Field(description="Optional project directory whose next-step flags should be reported.")
     ] = None,
 ) -> str:
-    """Return ACTIVE lanes, focus, inbox count, and optional project next-step flags.
+    """Return ACTIVE lanes, focus, inbox count, slot diagnosis, and optional next-step flags.
 
     Use this when you need current control-plane state; use hai_health instead to diagnose
-    the server or project path itself. Read-only. Returns JSON with ok and the status fields.
+    the server or project path itself, and hai_preflight before a worker fan-out. The slots
+    block names every occupied slot (ACTIVE lanes and the mission slot), its real capacity
+    effect, and the allowed lifecycle action that frees it. Read-only. Returns JSON with ok
+    and the status fields.
     """
     return _json(get_control_plane().status(project_path))
 
@@ -154,14 +157,23 @@ def hai_set_focus(
     label: Annotated[
         str | None, Field(description="Optional human-readable label for the lane.")
     ] = None,
+    release: Annotated[
+        StrictBool,
+        Field(description="Release the lane instead of setting it; frees one ACTIVE lane slot."),
+    ] = False,
 ) -> str:
-    """Set focus and register an ACTIVE lane (maximum two).
+    """Set focus and register an ACTIVE lane (maximum two), or release a lane.
 
     Use this when choosing what to work on; use hai_park instead for thoughts that must not
-    become lanes. Repeating the same focus is idempotent. Returns JSON with ok, focus_id,
-    active, and active_count, or max_active_lanes.
+    become lanes, and release=true to free a lane slot when the soft lane capacity is full.
+    Repeating the same focus is idempotent. Returns JSON with ok, focus_id, active, and
+    active_count, or max_active_lanes.
     """
-    return _json(get_control_plane().set_focus(focus_id, project_path=project_path, label=label))
+    return _json(
+        get_control_plane().set_focus(
+            focus_id, project_path=project_path, label=label, release=release
+        )
+    )
 
 
 @mcp.tool(

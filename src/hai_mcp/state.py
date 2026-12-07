@@ -11,7 +11,7 @@ from typing import Any
 from hai_mcp.boundary import strict_int
 from hai_mcp.build_info import describe_build
 from hai_mcp.config import Config, ensure_hai_home
-from hai_mcp.ids import validate_intake_id
+from hai_mcp.ids import validate_intake_id, validate_mission_id
 from hai_mcp.locking import mission_state_lock
 from hai_mcp.mission import MissionEngine, _new_id, _utc_now
 from hai_mcp.projects import ProjectStore
@@ -126,6 +126,7 @@ class ControlPlane:
             "hai_home": str(self.cfg.hai_home),
             "owner_gate": self.cfg.owner_gate,
             "pending_owner_challenges": self.mission.owner_gate.pending_count(),
+            "slots": self.slot_status(),
         }
         if project_path:
             try:
@@ -232,6 +233,7 @@ class ControlPlane:
         focus_id: str,
         project_path: str | None = None,
         label: str | None = None,
+        release: bool = False,
     ) -> dict[str, Any]:
         if not focus_id or not str(focus_id).strip():
             return {"ok": False, "error": "invalid_args", "message": "focus_id is required"}
@@ -239,6 +241,29 @@ class ControlPlane:
         data = self.load_active()
         active: list[dict[str, Any]] = list(data.get("active", []))
         existing_ids = {item.get("id") for item in active}
+        if release is True:
+            # Releasing a lane is the allowed recovery when the soft lane capacity is
+            # full. It touches the lane list only - no work product, no owner gate.
+            if focus_id not in existing_ids:
+                return {
+                    "ok": False,
+                    "error": "invalid_args",
+                    "message": f"no ACTIVE lane with id {focus_id!r}",
+                    "active": active,
+                }
+            active = [item for item in active if item.get("id") != focus_id]
+            data["active"] = active
+            if data.get("focus_id") == focus_id:
+                data["focus_id"] = active[0].get("id") if active else None
+            self.save_active(data)
+            return {
+                "ok": True,
+                "released": focus_id,
+                "focus_id": data.get("focus_id"),
+                "active": active,
+                "active_count": len(active),
+                "message": "lane released; no work product was touched",
+            }
         if focus_id not in existing_ids:
             if len(active) >= self.cfg.max_active_lanes:
                 return {
@@ -809,4 +834,200 @@ class ControlPlane:
                 "Do not rebuild architecture. Restore focus from snapshot if needed, "
                 "read NEXT_STEP.md, execute only that step or ask Owner."
             ),
+        }
+
+    # --- Read-only diagnosis: occupied slots and executable-path preflight ---
+
+    def slot_status(self) -> dict[str, Any]:
+        """Read-only diagnosis of the occupied slots (ACTIVE lanes + the mission slot).
+
+        Answers what an orchestrator actually needs: why is the workflow blocked, how
+        much capacity is really used, and which allowed lifecycle action clears it.
+        """
+        active = self.load_active()
+        lanes = list(active.get("active", []) or [])
+        max_lanes = int(self.cfg.max_active_lanes)
+        used = len(lanes)
+        lane_blocked = used >= max_lanes
+        lane_actions: list[dict[str, Any]] = []
+        if lane_blocked:
+            lane_actions.append(
+                {
+                    "tool": "hai_set_focus",
+                    "arguments": {"focus_id": "<lane id>", "release": True},
+                    "owner_gate_required": False,
+                    "effect": (
+                        "releases one ACTIVE lane slot; lane capacity is soft, so no owner "
+                        "gate is needed and no work product is touched"
+                    ),
+                }
+            )
+        lane_block: dict[str, Any] = {
+            "max": max_lanes,
+            "used": used,
+            "free": max(0, max_lanes - used),
+            "focus_id": active.get("focus_id"),
+            "items": [
+                {
+                    "id": item.get("id"),
+                    "label": item.get("label"),
+                    "project_path": item.get("project_path"),
+                    "activated_at": item.get("activated_at"),
+                }
+                for item in lanes
+            ],
+            "capacity_effect": "blocked" if lane_blocked else "available",
+            "capacity_reason": (
+                f"{used} of {max_lanes} ACTIVE lanes are occupied; no further focus lane "
+                "can be added until one is released"
+                if lane_blocked
+                else None
+            ),
+            "allowed_actions": lane_actions,
+            "owner_gate_required": False,
+        }
+
+        pointer = self.mission.load_active_pointer()
+        mission_id = (
+            str(pointer["mission_id"])
+            if pointer.get("status") == "active" and pointer.get("mission_id")
+            else None
+        )
+        mission_block: dict[str, Any] = {
+            "mission_id": mission_id,
+            "state": "none",
+            "capacity_effect": "available",
+            "capacity_reason": None,
+            "lease": {
+                "state": "none",
+                "valid_leases": [],
+                "expired_leases": [],
+                "stale_leases": [],
+                "revoked_leases": [],
+            },
+            "allowed_actions": [],
+            "owner_gate_required": False,
+        }
+        if mission_id:
+            lease = self.mission.mission_lease_state(mission_id)
+            contract = self.mission.current_contract(mission_id) or {}
+            live = lease["lease_state"] == "live"
+            fresh = lease["lease_state"] == "none"
+            supersede_action = {
+                "tool": "hai_open_mission",
+                "arguments": {
+                    "supersede_orphan": True,
+                    "supersede_reason": "<why the mission in the slot is abandoned>",
+                },
+                "owner_gate_required": True,
+                "effect": (
+                    "abandons the mission in the slot under the owner gate and opens "
+                    "the new mission in one call"
+                ),
+            }
+            abandon_action = {
+                "tool": "hai_close_mission",
+                "arguments": {
+                    "mission_id": mission_id,
+                    "closure": "abandoned",
+                    "outcome_summary": "<why the mission is abandoned>",
+                    "owner_code": "<code from the owner channel>",
+                },
+                "owner_gate_required": True,
+                "effect": (
+                    "closes the mission under the owner gate; the next mission can be "
+                    "opened afterwards"
+                ),
+            }
+            if live:
+                state = "live"
+                reason = (
+                    f"the mission slot holds the live mission {mission_id} (a valid session "
+                    "lease is running); only one mission can be active at a time"
+                )
+                actions = [
+                    {
+                        "tool": "hai_close_mission",
+                        "arguments": {
+                            "mission_id": mission_id,
+                            "closure": "completed",
+                            "evidence": "<verified evidence per done criterion>",
+                        },
+                        "owner_gate_required": False,
+                        "effect": (
+                            "frees the mission slot once every done criterion is backed "
+                            "by verified evidence"
+                        ),
+                    },
+                    abandon_action,
+                ]
+                gate_required = False
+            elif fresh:
+                state = "fresh"
+                reason = (
+                    f"the mission slot holds the mission {mission_id} (no worker lease yet); "
+                    "only one mission can be active at a time, so a new mission cannot open "
+                    "until this one is closed or superseded"
+                )
+                actions = [
+                    {
+                        "tool": "hai_authorize_session",
+                        "arguments": {
+                            "mission_id": mission_id,
+                            "contract_version": lease.get("contract_version"),
+                            "agent_identity": "<worker>",
+                            "role": "<role>",
+                            "contribution": "<contribution>",
+                            "expected_result": "<expected result>",
+                            "duration_minutes": 30,
+                            "criterion_ids": ["<criterion id>"],
+                        },
+                        "owner_gate_required": False,
+                        "effect": "starts the work in the slot; no owner gate needed",
+                    },
+                    supersede_action,
+                    abandon_action,
+                ]
+                gate_required = False
+            else:
+                state = "frozen"
+                reason = (
+                    f"the mission slot holds the frozen mission {mission_id} (no valid "
+                    "session lease); a new mission cannot open until it is closed under "
+                    "the owner gate"
+                )
+                actions = [supersede_action, abandon_action]
+                gate_required = True
+            mission_block = {
+                "mission_id": mission_id,
+                "state": state,
+                "objective": str(contract.get("objective", ""))[:200],
+                "contract_version": lease.get("contract_version"),
+                "capacity_effect": "blocked",
+                "capacity_reason": reason,
+                "lease": {
+                    "state": lease["lease_state"],
+                    "valid_leases": lease["valid_leases"],
+                    "expired_leases": lease["expired_leases"],
+                    "stale_leases": lease["stale_leases"],
+                    "revoked_leases": lease["revoked_leases"],
+                },
+                "allowed_actions": actions,
+                "owner_gate_required": gate_required,
+            }
+
+        reasons: list[str] = []
+        if lane_blocked and lane_block["capacity_reason"]:
+            reasons.append(lane_block["capacity_reason"])
+        if mission_block["capacity_effect"] == "blocked" and mission_block["capacity_reason"]:
+            reasons.append(mission_block["capacity_reason"])
+        return {
+            "ok": True,
+            "lanes": lane_block,
+            "mission": mission_block,
+            "capacity": {
+                "state": "degraded" if reasons else "ok",
+                "reasons": reasons,
+                "owner_gate": self.mission.owner_gate.describe(),
+            },
         }

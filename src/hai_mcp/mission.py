@@ -1762,3 +1762,69 @@ class MissionEngine:
 
     def list_audit_ids(self) -> list[str]:
         return sorted(p.stem for p in self.audit_dir.glob("A-*.json"))
+
+    def mission_lease_state(self, mission_id: str) -> dict[str, Any]:
+        """Read-only lease state of a mission.
+
+        The internal session validator writes (it expires sessions and appends audit
+        events), so a read-only diagnosis must not use it. This snapshot never
+        mutates anything.
+        """
+        meta = self.load_mission_meta(mission_id)
+        contract = self.current_contract(mission_id) if meta else None
+        sessions = self.list_sessions(mission_id)
+        now = _utc_now()
+        valid: list[dict[str, Any]] = []
+        expired: list[str] = []
+        stale: list[str] = []
+        revoked: list[str] = []
+        for session in sessions:
+            sid = str(session.get("session_id", ""))
+            status = str(session.get("status") or "")
+            if status == "revoked":
+                revoked.append(sid)
+                continue
+            if status != "active":
+                expired.append(sid)
+                continue
+            expires_at = session.get("expires_at")
+            if expires_at and str(expires_at) < now:
+                expired.append(sid)
+                continue
+            if contract is None:
+                stale.append(sid)
+                continue
+            if int(session.get("contract_version", -1)) != int(contract.get("contract_version", -2)):
+                stale.append(sid)
+                continue
+            if session.get("contract_hash") != contract.get("contract_hash"):
+                stale.append(sid)
+                continue
+            valid.append(
+                {
+                    "session_id": sid,
+                    "agent_identity": session.get("agent_identity"),
+                    "role": session.get("role"),
+                    "capabilities": session.get("capabilities"),
+                    "criterion_ids": session.get("criterion_ids"),
+                    "granted_at": session.get("granted_at"),
+                    "expires_at": expires_at,
+                }
+            )
+        if valid:
+            lease_state = "live"
+        elif sessions:
+            lease_state = "frozen"
+        else:
+            lease_state = "none"
+        return {
+            "mission_id": mission_id,
+            "mission_status": (meta or {}).get("status"),
+            "contract_version": int((meta or {}).get("current_version", 0)) if meta else None,
+            "lease_state": lease_state,
+            "valid_leases": valid,
+            "expired_leases": expired,
+            "stale_leases": stale,
+            "revoked_leases": revoked,
+            "session_count": len(sessions),
+        }
