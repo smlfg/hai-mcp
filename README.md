@@ -60,6 +60,7 @@ human. Concretely, an MCP control-plane:
 | **Session leasing** | `hai_authorize_session` — time-bounded, contract-versioned |
 | **Activity classification** | `hai_check_activity` / `hai_drift_check` — on-contract vs. off-contract |
 | **Focus & lanes** | `hai_set_focus`, `hai_status` — at most 2 ACTIVE lanes |
+| **Preflight & diagnosis** | `hai_preflight`, `hai_status` — executable path or exactly one owner decision |
 | **Owner gate** | one-time nonces out-of-band (`HAI_OWNER_HOME` or ntfy), or Touch ID on macOS, for `accept` / `recontract` / `abandon` |
 | **Evidence & closure** | `hai_proof`, `hai_close_mission`, `hai_stop` |
 | **Inbox & intake** | `hai_intake`, `hai_distill`, `hai_park`, `hai_park_item` |
@@ -73,7 +74,7 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
 
 ## Features
 
-- **One state engine, 23 tools** — three surfaces (legacy control plane,
+- **One state engine, 25 tools** — three surfaces (legacy control plane,
   mission lifecycle, daily-loop wrappers) sharing one hardened core.
 - **Strict fail-closed boundary** — inputs are typed and rejected, not
   coerced. A `String "2"` is refused for an `Integer` field; the server
@@ -104,6 +105,13 @@ judge — agents call it to ask *"may I?"* and to record *"I did"*.
   bearer-token binding (loopback only by default).
 - **Checkpoint & recover** — `hai_checkpoint` snapshots context; `hai_recover`
   returns the smallest recovery next action.
+- **Preflight before the fan-out** — `hai_preflight` reads the occupied slots
+  (ACTIVE lanes, mission slot) and answers with one readiness value —
+  `ready`, `owner_decision_required` or `environment_blocked` — plus the
+  concrete next action. HAI authorization and external worker executability
+  are checked separately, so a granted lease is never mistaken for an
+  executable worker. Missing audit evidence is reported as *unknown*, never as
+  a proven bypass.
 - **203 tests green** — the engine is covered; the slice remains open
   for the learning-budget and owner-instrument follow-ups.
 
@@ -313,7 +321,7 @@ hai-mcp/
 │   └── visuals/              # mission-lifecycle banner assets
 ├── scripts/                  # stdio smoke + impact-eval runner
 ├── src/hai_mcp/              # the server
-└── tests/                    # 203 tests
+└── tests/                    # 236 tests
 ```
 
 ---
@@ -357,7 +365,7 @@ uv run pytest                       # full suite
 uv run python scripts/stdio_smoke.py  # stdio round-trip smoke
 ```
 
-The repo carries **203 green tests** as of the Touch ID owner-channel slice. CI status
+The repo carries **236 green tests** as of the preflight/slot-diagnosis slice. CI status
 lives on the GitHub Actions page of the repository.
 
 ---

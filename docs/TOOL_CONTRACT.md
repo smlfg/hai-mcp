@@ -13,10 +13,11 @@
 |---|---|---|
 | `hai_health` | no | none |
 | `hai_status` | no | none |
+| `hai_preflight` | no | none |
 | `hai_get_next_step` | no | none |
 | `hai_read_artifacts` | no | none |
 | `hai_park` | inbox only | none |
-| `hai_set_focus` | ACTIVE_CONTEXT | soft: max 2 ACTIVE |
+| `hai_set_focus` | ACTIVE_CONTEXT | soft: max 2 ACTIVE; `release=true` frees one lane |
 | `hai_propose_next_step` | NEXT_STEP.proposed.md | none |
 | `hai_accept_next_step` | NEXT_STEP.md | **owner gate**: one-time code from the owner channel, or Touch ID on macOS, bound to the body (`ack_legacy`: owner_ack=true + reason) |
 | `hai_checkpoint` | history/checkpoints | none |
@@ -36,6 +37,44 @@
 | `hai_proof` | terminal mission state (completed) | thin wrapper over `hai_close_mission`; verified evidence per criterion |
 | `hai_stop` | day-stop record + lease invalidation | none (does not close missions) |
 
+## Preflight contract (readiness values)
+
+`hai_preflight` is the read-only handoff check for an orchestrator that is about
+to fan out workers. It returns exactly one readiness value:
+
+| Value | Meaning | Who acts |
+|---|---|---|
+| `ready` | HAI authorizes the work step and the runtime can execute it | the orchestrator — no owner round-trip |
+| `owner_decision_required` | exactly one owner gate opens the way (abandon, recontract, device mount) | the owner, once |
+| `environment_blocked` | the step cannot run now: worker permissions, sandbox, missing binary, unreadable input, or HAI capacity/lease contention | the orchestrator |
+
+Order: environment first, owner second. A runtime blocker can be cleared without
+the owner, while an owner round-trip costs human time — and the pending owner
+decision stays visible in `owner_decision` either way. Both checks are reported
+separately: `hai_authorization` (would HAI grant the lease?) and
+`worker_environment` (can the worker actually run?). A granted lease is never
+reported as an executable worker.
+
+The `audit` block of a preflight names where the authorization of the last
+mission switch came from: `verified` (an owner challenge was consumed out of
+band), `self_asserted` (the client's own `owner_ack`), `missing`,
+`unverified` or `unknown`. Missing evidence is reported as *unknown* — never
+as an accusation of a gate bypass.
+
+## Slot diagnosis
+
+`hai_status` reports the occupied slots in `slots`:
+
+- `slots.lanes` — ACTIVE lanes, `used`/`max`/`free`, the real capacity effect and
+  the allowed recovery (`hai_set_focus(..., release=true)`).
+- `slots.mission` — the mission in the slot (`live`, `fresh` or `frozen`), its
+  lease state, the capacity effect and the allowed lifecycle actions with the
+  owner gate each one needs.
+- `slots.capacity` — `ok` or `degraded` with the reasons.
+
+The diagnosis is read-only: it never expires a lease, never writes an audit
+event and never touches the mission state.
+
 ## Tool annotations
 
 Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `idempotent` means that repeating the same call leaves the same state.
@@ -44,6 +83,7 @@ Derived from the `Mutates` column; `openWorldHint` is `false` for every tool. `i
 |---|---|---|---|
 | `hai_health` | yes | no | yes |
 | `hai_status` | yes | no | yes |
+| `hai_preflight` | yes | no | yes |
 | `hai_get_next_step` | yes | no | yes |
 | `hai_read_artifacts` | yes | no | yes |
 | `hai_park` | no | no | no |
