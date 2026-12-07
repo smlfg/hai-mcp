@@ -69,3 +69,7 @@ def test_stdio_smoke_script_writes_artifact(tmp_path: Path) -> None:
     assert tools_step["missing"] == []
     close_step = next(s for s in payload["steps"] if s["step"] == "hai_close_mission_completed")
     assert close_step["ok"] is True
+    preflight_step = next(s for s in payload["steps"] if s["step"] == "hai_preflight_ready")
+    assert preflight_step["ok"] is True
+    assert preflight_step["response"]["readiness"] == "ready"
+    assert preflight_step["response"]["owner_decision"] is None

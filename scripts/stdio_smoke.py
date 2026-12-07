@@ -167,7 +167,39 @@ async def run_smoke(*, hai_home: Path, project: Path, owner_home: Path) -> dict[
             auth: dict[str, Any] = {"ok": False}
             drift: dict[str, Any] = {"ok": False}
             close: dict[str, Any] = {"ok": False}
+            preflight: dict[str, Any] = {"ok": False}
             if mid and ver is not None:
+                # Preflight before the fan-out: it must predict the lease that the next
+                # call really grants (readiness ready, no owner decision).
+                preflight = await _call(
+                    session,
+                    "hai_preflight",
+                    {
+                        "mission_id": mid,
+                        "contract_version": ver,
+                        "agent_identity": "smoke-agent",
+                        "role": "coder",
+                        "contribution": "smoke write",
+                        "expected_result": "out.md",
+                        "duration_minutes": 30,
+                        "criterion_ids": ["c1"],
+                        "capabilities": ["read", "write"],
+                    },
+                )
+                steps.append(
+                    {
+                        "step": "hai_preflight_ready",
+                        "ok": (
+                            preflight.get("ok") is True
+                            and preflight.get("readiness") == "ready"
+                            and preflight.get("owner_decision") is None
+                        ),
+                        "response": {
+                            k: preflight.get(k)
+                            for k in ("ok", "readiness", "owner_decision", "next_action", "error")
+                        },
+                    }
+                )
                 auth = await _call(
                     session,
                     "hai_authorize_session",
