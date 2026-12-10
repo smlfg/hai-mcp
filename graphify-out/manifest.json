@@ -1,0 +1,404 @@
+{
+  "docs/client-snippets/claude-code.mcp.json": {
+    "mtime": 1789607018.3007004,
+    "seen": 1789855053.600739,
+    "ast_hash": "00012b58ca4157ef75bb1c4c8f63b6a6",
+    "semantic_hash": ""
+  },
+  "docs/client-snippets/cursor.mcp.json": {
+    "mtime": 1789607018.300825,
+    "seen": 1789855053.600745,
+    "ast_hash": "c00123d667da86fe6b2df6f5c7bfbf2c",
+    "semantic_hash": ""
+  },
+  "pyproject.toml": {
+    "mtime": 1789738393.340393,
+    "seen": 1789855053.600748,
+    "ast_hash": "dcdf2d1519c24d85e732a30d48d8bd1b",
+    "semantic_hash": ""
+  },
+  "scripts/run_impact_eval_v1.py": {
+    "mtime": 1784735143.8933346,
+    "seen": 1789855053.600749,
+    "ast_hash": "bb2ea1c1d64a0ccddc9ed9a37742a805",
+    "semantic_hash": ""
+  },
+  "scripts/stdio_smoke.py": {
+    "mtime": 1789738393.3407788,
+    "seen": 1789855053.60075,
+    "ast_hash": "cf2d3a7c50dab94307b145db73c00ee6",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/__init__.py": {
+    "mtime": 1784735143.893714,
+    "seen": 1789855053.6007512,
+    "ast_hash": "bb64fc85b1bbc3d308f3af1c22810cf6",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/__main__.py": {
+    "mtime": 1784735143.8938344,
+    "seen": 1789855053.600752,
+    "ast_hash": "180e581f7bcad7765b3c1b8af8a3efdc",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/boundary.py": {
+    "mtime": 1784735143.8939219,
+    "seen": 1789855053.600754,
+    "ast_hash": "12607bb03aae84e57cb1b615c495f94c",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/config.py": {
+    "mtime": 1789738454.2508302,
+    "seen": 1789855053.600755,
+    "ast_hash": "c49208d7a90a281b1d51ca8629a241f2",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/eval_ab.py": {
+    "mtime": 1784735143.8941236,
+    "seen": 1789855053.600756,
+    "ast_hash": "43b681bfd63b313f6c30f0ae154f8eb1",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/eval_impact.py": {
+    "mtime": 1789677409.4956737,
+    "seen": 1789855053.600757,
+    "ast_hash": "24335184faee80f07165bda4a877b4fa",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/http_transport.py": {
+    "mtime": 1789607018.3018177,
+    "seen": 1789855053.600758,
+    "ast_hash": "d5af4c192ccc70e9c08e501e5a984798",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/ids.py": {
+    "mtime": 1789738393.3409836,
+    "seen": 1789855053.600759,
+    "ast_hash": "331a23c0535e5d8e29611ab3588af6ef",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/learning_budget.py": {
+    "mtime": 1789738479.3575869,
+    "seen": 1789855053.60076,
+    "ast_hash": "cce22adfa81ef297596846e7f77a88bb",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/limits_logbook.py": {
+    "mtime": 1789738393.365386,
+    "seen": 1789855053.6007612,
+    "ast_hash": "a5c237fb6c50063dcd192fdf669b3f1e",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/locking.py": {
+    "mtime": 1789607018.3020637,
+    "seen": 1789855053.6007621,
+    "ast_hash": "456dfea13ca620804bcea63e3d1bbd5e",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/mission.py": {
+    "mtime": 1789854887.2366002,
+    "seen": 1789855053.6007628,
+    "ast_hash": "1a3e3194b6fd56f5138185b99e42e66d",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/owner_gate.py": {
+    "mtime": 1789607018.3025467,
+    "seen": 1789855053.6007638,
+    "ast_hash": "bf22a9d0e8775868230edb46ef6f5f6b",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/paths.py": {
+    "mtime": 1784735143.8947759,
+    "seen": 1789855053.600765,
+    "ast_hash": "5f6a2c4adc7c0804fe585054fc8450b3",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/projects.py": {
+    "mtime": 1789607018.302665,
+    "seen": 1789855053.600766,
+    "ast_hash": "da6614f94efd991deda0feaca5b48b36",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/server.py": {
+    "mtime": 1789854816.5834858,
+    "seen": 1789855053.600767,
+    "ast_hash": "7a3f15b85cfe11a35199592d8690b28d",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/state.py": {
+    "mtime": 1789677409.4971573,
+    "seen": 1789855053.600768,
+    "ast_hash": "5f8b2b835398a990d06ab8a4dfe5c4cd",
+    "semantic_hash": ""
+  },
+  "src/hai_mcp/storage.py": {
+    "mtime": 1789677409.497394,
+    "seen": 1789855053.600769,
+    "ast_hash": "3bb10ce7298da25dbff8212ede66d836",
+    "semantic_hash": ""
+  },
+  "tests/conftest.py": {
+    "mtime": 1789607018.3032491,
+    "seen": 1789855053.60077,
+    "ast_hash": "c0b10124936009b63e1f0a87e3bd57bd",
+    "semantic_hash": ""
+  },
+  "tests/fixtures/ab/case1.json": {
+    "mtime": 1784735143.8955224,
+    "seen": 1789855053.6007712,
+    "ast_hash": "09e0cf2c7c464efc1ad354a9fe6c86a1",
+    "semantic_hash": ""
+  },
+  "tests/fixtures/ab/case2.json": {
+    "mtime": 1784735143.8956134,
+    "seen": 1789855053.6007721,
+    "ast_hash": "bd46f7bb83c85a2bbd6748e2df18ca64",
+    "semantic_hash": ""
+  },
+  "tests/test_central_core.py": {
+    "mtime": 1789677409.4976194,
+    "seen": 1789855053.600773,
+    "ast_hash": "c5afce098f9b62d5e52563d5ac8c9c78",
+    "semantic_hash": ""
+  },
+  "tests/test_control_plane.py": {
+    "mtime": 1789677409.4978037,
+    "seen": 1789855053.6007738,
+    "ast_hash": "9baa1bed6d17557032d3abc1248d95f8",
+    "semantic_hash": ""
+  },
+  "tests/test_eval_ab.py": {
+    "mtime": 1784735143.8958035,
+    "seen": 1789855053.600776,
+    "ast_hash": "73e09c849f6640c015bead96333cc5aa",
+    "semantic_hash": ""
+  },
+  "tests/test_flow_tools.py": {
+    "mtime": 1789854829.3748877,
+    "seen": 1789855053.600777,
+    "ast_hash": "5fb5624379e72ecf24cbfd63ecc87caa",
+    "semantic_hash": ""
+  },
+  "tests/test_impact_eval_v1.py": {
+    "mtime": 1789677409.498335,
+    "seen": 1789855053.600778,
+    "ast_hash": "8c71c50c7372483ccacf5363e3432676",
+    "semantic_hash": ""
+  },
+  "tests/test_learning_budget.py": {
+    "mtime": 1789738511.054004,
+    "seen": 1789855053.600779,
+    "ast_hash": "fc7f408c0325f200f71936c005efc805",
+    "semantic_hash": ""
+  },
+  "tests/test_limits_logbook.py": {
+    "mtime": 1789738412.9704206,
+    "seen": 1789855053.60078,
+    "ast_hash": "eb6d5a55c56b22909bb3fe7469c16ea2",
+    "semantic_hash": ""
+  },
+  "tests/test_mission_lifecycle.py": {
+    "mtime": 1789854906.1806743,
+    "seen": 1789855053.600781,
+    "ast_hash": "322aa486e761a004d7cb02f9b52eb9b5",
+    "semantic_hash": ""
+  },
+  "tests/test_owner_nonce_gate.py": {
+    "mtime": 1789607018.3041487,
+    "seen": 1789855053.600783,
+    "ast_hash": "921cbd1871b95d4b791973d9927d0375",
+    "semantic_hash": ""
+  },
+  "tests/test_stdio_boundary_coercion.py": {
+    "mtime": 1789854825.759551,
+    "seen": 1789855053.6007838,
+    "ast_hash": "545ea8183eae518fc4683a940872d9cb",
+    "semantic_hash": ""
+  },
+  "tests/test_stdio_owner_gate.py": {
+    "mtime": 1789607018.3044503,
+    "seen": 1789855053.6007848,
+    "ast_hash": "234c4ff12f5c7f642b52c22987c6e3a9",
+    "semantic_hash": ""
+  },
+  "tests/test_stdio_owner_nonce_gate.py": {
+    "mtime": 1789607018.3045425,
+    "seen": 1789855053.600786,
+    "ast_hash": "e445f4b7108e80d8f89ea7b333e81892",
+    "semantic_hash": ""
+  },
+  "tests/test_stdio_smoke.py": {
+    "mtime": 1789738393.3417861,
+    "seen": 1789855053.600787,
+    "ast_hash": "6f2aa629ab304556d1a845b386b87e96",
+    "semantic_hash": ""
+  },
+  "AGENTS.md": {
+    "mtime": 1784735143.8909526,
+    "seen": 1789855053.6007879,
+    "ast_hash": "7c23b7a6c82e52bbb83afeec5002f671",
+    "semantic_hash": ""
+  },
+  "GOAL.md": {
+    "mtime": 1789607018.2998087,
+    "seen": 1789855053.600789,
+    "ast_hash": "242280791fae140812f824ec685f4aa8",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE.md": {
+    "mtime": 1786278515.3341627,
+    "seen": 1789855053.60079,
+    "ast_hash": "9f0c24bf1cf595b2bf8ea26af55b3c0a",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE_MCP_ALIGN_2026-08-09.md": {
+    "mtime": 1786281308.5974283,
+    "seen": 1789855053.600791,
+    "ast_hash": "2e014d45b513523ce2074379f4ac2588",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE_POINTER_FIX_2026-08-18.md": {
+    "mtime": 1787071986.4244368,
+    "seen": 1789855053.6007922,
+    "ast_hash": "ddb599bbed625b9a3dd926035c2cbbd6",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE_POINTER_LIFECYCLE_2026-08-18.md": {
+    "mtime": 1787068479.1774654,
+    "seen": 1789855053.6007931,
+    "ast_hash": "0136556bc3880e02ce067c3abd5013dd",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE_WRITER_LOCK_ALIGN.md": {
+    "mtime": 1787148934.1616933,
+    "seen": 1789855053.600794,
+    "ast_hash": "a85a525aa76685289f5b0020716e1154",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/EVIDENCE_WRITER_LOCK_VERIFY.md": {
+    "mtime": 1786278629.825441,
+    "seen": 1789855053.600796,
+    "ast_hash": "2abe290233e5f3dc58501da72e90b7ce",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/INTENT.md": {
+    "mtime": 1786278439.2122421,
+    "seen": 1789855053.600797,
+    "ast_hash": "a9e32b718a91662d7871a0c23fb6b60f",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/NEXT_STEP.md": {
+    "mtime": 1786281314.9826448,
+    "seen": 1789855053.600798,
+    "ast_hash": "083260bcdad55e3dcf4fbf90d9a5cf2d",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PLAN_VALIDATION_REPORT.md": {
+    "mtime": 1787147546.775708,
+    "seen": 1789855053.600799,
+    "ast_hash": "75a6becb4b4dda14e0f07d69fbaf901c",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PLAN_VALIDATION_REPORT_lane_drop.md": {
+    "mtime": 1787149988.819857,
+    "seen": 1789855053.6008,
+    "ast_hash": "22946148dcb6a7ebca9f70723692b9a2",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PLAN_VALIDATION_REPORT_mission-path-gate.md": {
+    "mtime": 1789854750.640384,
+    "seen": 1789855053.600801,
+    "ast_hash": "fd6b0c79435860f06964d8bed2a128cf",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PLAN_WRITER_LOCK_ALIGN.md": {
+    "mtime": 1786279320.7714872,
+    "seen": 1789855053.600802,
+    "ast_hash": "58f67a6255e6643644d9fb37ca62b79f",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PLAN_close_reliability_2026-08-18.md": {
+    "mtime": 1787062004.4017334,
+    "seen": 1789855053.6008031,
+    "ast_hash": "5f12ab49f735fb4ea3f7cc28cfd0b95a",
+    "semantic_hash": ""
+  },
+  "Projek-Managment/PROJECT_STATE.md": {
+    "mtime": 1786278435.1594408,
+    "seen": 1789855053.600805,
+    "ast_hash": "2f2e3ea28feb915bc7474a0c389a983f",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1789738393.33988,
+    "seen": 1789855053.600806,
+    "ast_hash": "041cfc097dbab93d7718dee1097516e6",
+    "semantic_hash": ""
+  },
+  "docs/BUILD_HANDOFF.md": {
+    "mtime": 1784735143.8912613,
+    "seen": 1789855053.600807,
+    "ast_hash": "b2e0dc8168a283650a25aeae57eea8a8",
+    "semantic_hash": ""
+  },
+  "docs/OWNER_GATE.md": {
+    "mtime": 1789607018.3003442,
+    "seen": 1789855053.600808,
+    "ast_hash": "368dfd3508cbb4b2696aab1ffbf1854b",
+    "semantic_hash": ""
+  },
+  "docs/TOOL_CONTRACT.md": {
+    "mtime": 1789677409.494298,
+    "seen": 1789855053.6008089,
+    "ast_hash": "9ae8372f3dd61bdcf3b4c8823520609f",
+    "semantic_hash": ""
+  },
+  "docs/client-snippets/README.md": {
+    "mtime": 1784735143.8915918,
+    "seen": 1789855053.60081,
+    "ast_hash": "709dd38424e88759268b365cce65670b",
+    "semantic_hash": ""
+  },
+  "docs/eval/AB_HARNESS_CONTRACT.md": {
+    "mtime": 1784735143.8919446,
+    "seen": 1789855053.600811,
+    "ast_hash": "97b669fe20658a65ba1f5cde2ea4c4c5",
+    "semantic_hash": ""
+  },
+  "docs/plans/2026-07-22-CORRECTION-failclosed.md": {
+    "mtime": 1784735143.8921542,
+    "seen": 1789855053.600812,
+    "ast_hash": "de1cc5d6c6c67a6bbfc7ff7858b197a5",
+    "semantic_hash": ""
+  },
+  "docs/plans/2026-07-22-CORRECTION-flowtools.md": {
+    "mtime": 1784735143.8922737,
+    "seen": 1789855053.6008132,
+    "ast_hash": "fa4c5fc283e64a51767380556e860015",
+    "semantic_hash": ""
+  },
+  "docs/plans/2026-07-22-failclosed-hardening-SLICE.md": {
+    "mtime": 1784735143.8923976,
+    "seen": 1789855053.600814,
+    "ast_hash": "3015e61efa6eb29759afe3991031db35",
+    "semantic_hash": ""
+  },
+  "docs/wireframes/2026-07-22-mission-contract-lifecycle/WIREFRAME_PACKET.md": {
+    "mtime": 1784735143.8930306,
+    "seen": 1789855053.600815,
+    "ast_hash": "f37bf4ed9b45be9865a6384473f58593",
+    "semantic_hash": ""
+  },
+  "docs/visuals/hai-mcp-mission-lifecycle.png": {
+    "mtime": 1784735143.8925707,
+    "seen": 1789855053.600817,
+    "ast_hash": "d3ec1a275b381593d2c8e14eb1f207a8",
+    "semantic_hash": ""
+  },
+  "docs/visuals/hai-mcp-mission-lifecycle.svg": {
+    "mtime": 1784735143.89273,
+    "seen": 1789855053.600818,
+    "ast_hash": "cba205790643220fc310ad866543bba0",
+    "semantic_hash": ""
+  }
+}
